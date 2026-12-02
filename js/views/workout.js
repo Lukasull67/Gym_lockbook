@@ -1,6 +1,8 @@
 // Home screen and the live workout logger.
 
-import { S, setMeta, exById, isBodyweight, activeSplit, splitById, saveWorkout, workoutById, setsOfWorkout } from '../store.js';
+import { S, setMeta, exById, isBodyweight, activeSplit, splitById, saveWorkout, workoutById, setsOfWorkout, planById, deletePlan } from '../store.js';
+import { baseline, adjustNext } from '../recommend.js';
+import { plannedSection } from './plan.js';
 import * as A from '../analytics.js';
 import { esc, icon, uid, num, fmt, fmtKg, fmtInt, relDay, fmtDateLong, fmtClock, fmtDuration, fmtDate } from '../util.js';
 import { openSheet, closeSheet, confirmSheet, toast } from '../ui.js';
@@ -17,10 +19,52 @@ const saveDraft = (now = false) => {
 const blankSet = (type = 'normal') => ({ key: uid(), weight: '', reps: '', type, done: false, pr: null });
 const kgStr = (n) => (n == null ? '' : String(n).replace('.', ','));
 
-function draftExercise(exerciseId, targetSets = 3) {
-  const last = A.lastSession(exerciseId, draft()?.id);
-  const sets = last ? last.sets.map((s) => blankSet(s.type)) : Array.from({ length: targetSets }, () => blankSet());
-  return { key: uid(), exerciseId, sets };
+const planBase = (p) => {
+  const w = num(p?.weight), r = num(p?.reps);
+  return r != null ? { w, r } : null;
+};
+
+/**
+ * New exercise block for the running workout. Every working set gets a
+ * `base` target: from the plan if there is one, otherwise from the recommender.
+ */
+export function draftExercise(exerciseId, targetSets = 3, planSets = null) {
+  const wid = draft()?.id;
+  const last = A.lastSession(exerciseId, wid);
+  const sets = planSets
+    ? planSets.map((p) => blankSet(p.type || 'normal'))
+    : last ? last.sets.map((s) => blankSet(s.type)) : Array.from({ length: targetSets }, () => blankSet());
+  const working = sets.filter((s) => s.type !== 'warmup').length;
+  const bl = baseline(exerciseId, { count: working, excludeWorkoutId: wid });
+  let k = 0;
+  sets.forEach((s, i) => {
+    const fromPlan = planSets ? planBase(planSets[i]) : null;
+    if (s.type === 'warmup') { s.base = fromPlan; return; }
+    s.base = fromPlan || bl?.targets[k] || null;
+    k++;
+  });
+  const note = planSets ? 'Ziele aus deinem Plan' : bl?.reason || null;
+  return { key: uid(), exerciseId, sets, note, live: null };
+}
+
+/** Re-run the in-workout adjustment from the latest finished working set. */
+function recompute(de) {
+  de.sets.forEach((s) => { delete s.rec; });
+  let li = -1;
+  de.sets.forEach((s, i) => { if (s.done && s.type !== 'warmup' && s.base) li = i; });
+  const remaining = (from) => de.sets.slice(from).some((s) => !s.done && s.type !== 'warmup');
+  if (li < 0 || !remaining(li + 1)) { de.live = null; return; }
+  const d = de.sets[li];
+  const done = { w: num(d.weight), r: num(d.reps) };
+  const setNo = de.sets.slice(0, li + 1).filter((x) => x.type !== 'warmup').length;
+  let first = null;
+  for (let j = li + 1; j < de.sets.length; j++) {
+    const s = de.sets[j];
+    if (s.done || s.type === 'warmup' || !s.base) continue;
+    const rec = adjustNext(de.exerciseId, done, d.base, s.base, setNo);
+    if (rec) { s.rec = rec; first ||= rec; }
+  }
+  de.live = first ? first.reason : `Satz ${setNo} wie geplant – weiter so`;
 }
 
 // ======================= HOME =======================
@@ -93,6 +137,7 @@ function viewHome() {
   return `
     <header class="page-head"><div><p class="eyebrow">${fmtDateLong(new Date())}</p><h1>${greeting()}</h1></div></header>
     ${heroHtml()}
+    ${plannedSection()}
     ${otherDaysHtml()}
     <div class="section-title">Diese Woche</div>
     <div class="grid2">
@@ -124,6 +169,7 @@ function viewStart() {
         ${icon('play', 18, 'faint')}</button>`;
     }).join('')}</div>` : ''}
     <button class="btn block mt16" data-act="start">${icon('plus', 18)} Freies Training</button>
+    ${plannedSection()}
     <p class="small faint center mt16">Du kannst jeden Tag beliebig oft trainieren – der Split schlägt nur die Reihenfolge vor.</p>`;
 }
 
@@ -143,6 +189,8 @@ ACT.start = async (d) => {
 
 // ======================= LIVE WORKOUT =======================
 function placeholders(de, i) {
+  const t = de.sets[i].rec || de.sets[i].base;
+  if (t) return { w: t.w, r: t.r };
   const last = A.lastSession(de.exerciseId, draft().id);
   const ls = last?.sets || [];
   const lp = ls[i], lpPrev = ls[i - 1];
@@ -176,14 +224,15 @@ function exCardHtml(de, idx, total) {
       <button class="icon-btn" data-act="ex-menu" data-ex="${de.key}" aria-label="Optionen">${icon('more', 22)}</button>
     </div>
     <div class="last">${icon('repeat', 16)}<div class="grow">${lastTxt}</div></div>
+    ${de.live || de.note ? `<div class="rec ${de.live ? 'live' : ''}">${icon('bolt', 16)}<div class="grow"><b>${de.live ? 'Anpassung' : 'Empfehlung'}</b> ${esc(de.live || de.note)}</div></div>` : ''}
     <div class="set-grid head"><span>Satz</span><span>${bw ? '+kg' : 'kg'}</span><span>Wdh.</span><span></span></div>
     ${de.sets.map((s, i) => {
       const ph = placeholders(de, i);
       return `<div class="set-row ${s.done ? 'done' : ''}"><div class="set-grid">
         <button class="set-tag ${s.type}" data-act="set-type" data-ex="${de.key}" data-set="${s.key}" aria-label="Satztyp">${tagLabel(de, i)}</button>
-        <input class="set-in" inputmode="decimal" enterkeyhint="next" data-input="set-w" data-ex="${de.key}" data-set="${s.key}" data-i="${i}"
+        <input class="set-in ${s.rec && !s.done ? 'adj' : ''}" inputmode="decimal" enterkeyhint="next" data-input="set-w" data-ex="${de.key}" data-set="${s.key}" data-i="${i}"
           value="${esc(s.weight)}" placeholder="${ph.w != null ? kgStr(ph.w) : bw ? '0' : '–'}" aria-label="Gewicht">
-        <input class="set-in" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" data-input="set-r" data-ex="${de.key}" data-set="${s.key}"
+        <input class="set-in ${s.rec && !s.done ? 'adj' : ''}" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" data-input="set-r" data-ex="${de.key}" data-set="${s.key}"
           value="${esc(s.reps)}" placeholder="${ph.r ?? '–'}" aria-label="Wiederholungen">
         <button class="set-check" data-act="set-done" data-ex="${de.key}" data-set="${s.key}" aria-label="Satz abhaken">${icon('check', 22)}</button>
         ${s.pr ? `<div class="set-pr">${icon('trophy', 14)} ${esc(s.pr)}</div>` : ''}
@@ -245,7 +294,7 @@ INPUT['wo-note'] = (v) => { draft().note = v; saveDraft(); };
 
 ACT['set-done'] = async (d, el) => {
   const [de, s] = findSet(d); if (!s) return;
-  if (s.done) { s.done = false; s.pr = null; await saveDraft(true); render(); return; }
+  if (s.done) { s.done = false; s.pr = null; recompute(de); await saveDraft(true); render(); return; }
   const i = de.sets.indexOf(s);
   const ph = placeholders(de, i);
   if (s.weight === '' && ph.w != null) s.weight = kgStr(ph.w);
@@ -259,6 +308,7 @@ ACT['set-done'] = async (d, el) => {
   const earlier = de.sets.slice(0, i).filter((x) => x.done).map((x) => ({ weight: num(x.weight), reps: num(x.reps), type: x.type }));
   s.pr = A.prFor(de.exerciseId, { weight: num(s.weight), reps: num(s.reps), type: s.type }, { excludeWorkoutId: draft().id, earlier });
   if (s.pr) toast(`${s.pr}! ${setLabel({ weight: num(s.weight), reps: num(s.reps) }, exById(de.exerciseId))}`, { pr: true });
+  recompute(de);
   await saveDraft(true);
   render();
 };
@@ -268,10 +318,17 @@ ACT['set-type'] = async (d) => {
   s.type = { normal: 'warmup', warmup: 'drop', drop: 'normal' }[s.type];
   if (s.type === 'warmup') toast('Aufwärmsatz – zählt nicht für Rekorde', { ms: 1800 });
   if (s.type === 'drop') toast('Dropsatz', { ms: 1400 });
+  recompute(findDE(d.ex));
   await saveDraft(true); render();
 };
-ACT['set-add'] = async (d) => { findDE(d.ex).sets.push(blankSet()); await saveDraft(true); render(); };
-ACT['set-remove'] = async (d) => { findDE(d.ex).sets.pop(); await saveDraft(true); render(); };
+ACT['set-add'] = async (d) => {
+  const de = findDE(d.ex);
+  const prev = [...de.sets].reverse().find((x) => x.type !== 'warmup');
+  const ns = blankSet();
+  ns.base = prev?.base ? { ...prev.base } : null;
+  de.sets.push(ns); recompute(de); await saveDraft(true); render();
+};
+ACT['set-remove'] = async (d) => { const de = findDE(d.ex); de.sets.pop(); recompute(de); await saveDraft(true); render(); };
 
 ACT['ex-add'] = () => pickExercise('Übung hinzufügen', async (id) => {
   draft().exercises.push(draftExercise(id));
@@ -299,7 +356,9 @@ ACT['ex-move'] = async (d) => {
 ACT['ex-swap'] = (d) => pickExercise('Übung tauschen', async (id) => {
   const de = findDE(d.ex); const fresh = draftExercise(id);
   de.exerciseId = id;
-  if (!de.sets.some((s) => s.done)) de.sets = fresh.sets;
+  de.note = fresh.note;
+  if (!de.sets.some((s) => s.done)) de.sets = fresh.sets; else de.sets.forEach((s) => { s.base = null; });
+  recompute(de);
   de.sets.forEach((s) => { s.pr = null; });
   await saveDraft(true); render();
 });
@@ -342,6 +401,7 @@ ACT['wo-finish'] = async () => {
     weight: num(s.weight), reps, type: s.type,
   }));
   await saveWorkout(workout, sets);
+  if (w.planId && planById(w.planId)) await deletePlan(w.planId);
   await setMeta('activeWorkout', null);
   const prs = w.exercises.reduce((a, e) => a + e.sets.filter((s) => s.pr).length, 0);
   const volume = sets.filter(A.isWorking).reduce((a, s) => a + (s.weight || 0) * s.reps, 0);
@@ -356,6 +416,21 @@ ACT['wo-finish'] = async () => {
     </div>
     <button class="btn primary block mt16" data-act="sheet-close">Fertig</button>`));
 };
+
+/** Start the workout described by a plan; the plan is removed once the workout is saved. */
+export async function startPlan(planId) {
+  if (draft()) { toast('Es läuft bereits ein Training'); go('#/workout'); return; }
+  const p = planById(planId);
+  if (!p) return;
+  const w = {
+    id: uid(), mode: 'new', startedAt: new Date().toISOString(), planId: p.id,
+    splitId: p.splitId || null, dayId: p.dayId || null, dayName: p.name, note: p.note || '', exercises: [],
+  };
+  S.meta.activeWorkout = w;
+  w.exercises = p.exercises.filter((e) => exById(e.exerciseId)).map((e) => draftExercise(e.exerciseId, e.sets.length, e.sets));
+  await saveDraft(true);
+  go('#/workout');
+}
 
 /** Load a saved workout into the editor. */
 export async function editWorkout(id) {

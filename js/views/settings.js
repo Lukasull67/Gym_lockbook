@@ -10,7 +10,7 @@ import { esc, icon, num, fmtKg, fmt, relDay, dayKey, uid } from '../util.js';
 import { openSheet, closeSheet, confirmSheet, toast } from '../ui.js';
 import { ACT, INPUT, CHANGE, route, render, go, ui, exMeta, pickExercise, editExerciseSheet } from '../core.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
 // ======================= SETTINGS =======================

@@ -1,17 +1,18 @@
 // Offline support: cache the app shell, serve cached files first and
 // refresh them in the background so updates arrive on the next launch.
 
-const CACHE = 'gym-logbook-v1';
+const CACHE = 'gym-logbook-v2';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/core.js', './js/db.js', './js/store.js', './js/data.js',
-  './js/analytics.js', './js/ui.js', './js/util.js',
-  './js/views/workout.js', './js/views/progress.js', './js/views/settings.js',
+  './js/analytics.js', './js/recommend.js', './js/ui.js', './js/util.js',
+  './js/views/workout.js', './js/views/progress.js', './js/views/settings.js', './js/views/plan.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // `reload` bypasses the HTTP cache so a new version never installs stale files
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -28,7 +29,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(req, { ignoreSearch: true });
-      const network = fetch(req)
+      const network = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
         .then((res) => { if (res.ok) cache.put(req, res.clone()); return res; })
         .catch(() => cached);
       return cached || network;

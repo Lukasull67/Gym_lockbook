@@ -5,7 +5,7 @@ import * as db from './db.js';
 import { uid } from './util.js';
 import { LIBRARY, TEMPLATES, SEED } from './data.js';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const S = {
   exercises: [],
@@ -13,14 +13,15 @@ export const S = {
   workouts: [],
   sets: [],
   bodyweight: [],
+  plans: [],
   meta: {},
 };
 
 export async function load() {
-  const [exercises, splits, workouts, sets, bodyweight, meta] = await Promise.all(
-    ['exercises', 'splits', 'workouts', 'sets', 'bodyweight', 'meta'].map((s) => db.getAll(s))
+  const [exercises, splits, workouts, sets, bodyweight, meta, plans] = await Promise.all(
+    ['exercises', 'splits', 'workouts', 'sets', 'bodyweight', 'meta', 'plans'].map((s) => db.getAll(s))
   );
-  Object.assign(S, { exercises, splits, workouts, sets, bodyweight });
+  Object.assign(S, { exercises, splits, workouts, sets, bodyweight, plans });
   S.meta = Object.fromEntries(meta.map((m) => [m.key, m.value]));
   sortAll();
   if (!S.meta.seeded) await seed();
@@ -29,6 +30,7 @@ export async function load() {
 function sortAll() {
   S.workouts.sort((a, b) => a.date.localeCompare(b.date));
   S.bodyweight.sort((a, b) => a.date.localeCompare(b.date));
+  S.plans.sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
 }
 
 // ---------- meta ----------
@@ -52,6 +54,9 @@ export function newExercise(fields) {
     muscles: fields.muscles || [],
     equipment: fields.equipment || 'Sonstiges',
     perSide: !!fields.perSide,
+    increment: fields.increment ?? null, // weight step in kg (null = default for equipment)
+    repMin: fields.repMin ?? null,       // target rep range (null = 6)
+    repMax: fields.repMax ?? null,       // (null = 10)
     archived: false,
     createdAt: new Date().toISOString(),
   };
@@ -151,6 +156,22 @@ export async function deleteWorkout(id) {
   await db.deleteByIndex('sets', 'workoutId', id);
 }
 
+// ---------- plans ----------
+export const planById = (id) => S.plans.find((p) => p.id === id);
+
+export async function savePlan(plan) {
+  const i = S.plans.findIndex((p) => p.id === plan.id);
+  if (i >= 0) S.plans[i] = plan; else S.plans.push(plan);
+  sortAll();
+  await db.put('plans', plan);
+  return plan;
+}
+
+export async function deletePlan(id) {
+  S.plans = S.plans.filter((p) => p.id !== id);
+  await db.del('plans', id);
+}
+
 // ---------- bodyweight ----------
 export async function addBodyweight(kg) {
   const today = new Date().toISOString().slice(0, 10);
@@ -172,6 +193,7 @@ export function exportData() {
     workouts: S.workouts,
     sets: S.sets,
     bodyweight: S.bodyweight,
+    plans: S.plans,
     meta: Object.entries(S.meta).filter(([k]) => k !== 'activeWorkout').map(([key, value]) => ({ key, value })),
   };
 }
@@ -189,7 +211,7 @@ export async function importData(data) {
 
 export async function resetAll() {
   await db.replaceAll({});
-  Object.assign(S, { exercises: [], splits: [], workouts: [], sets: [], bodyweight: [], meta: {} });
+  Object.assign(S, { exercises: [], splits: [], workouts: [], sets: [], bodyweight: [], plans: [], meta: {} });
   await seed();
 }
 

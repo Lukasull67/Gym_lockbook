@@ -4,6 +4,7 @@ import { S, exById, isBodyweight } from './store.js';
 import { icon, esc, fmtKg } from './util.js';
 import { sheet, closeSheet, openSheet, updateSheet } from './ui.js';
 import { MUSCLES, EQUIPMENT } from './data.js';
+import { DEFAULT_STEP, DEFAULT_MIN, DEFAULT_MAX } from './recommend.js';
 import { saveExercise, newExercise, exByName, exerciseHasSets, deleteExercise, saveSplit } from './store.js';
 import { toast } from './ui.js';
 
@@ -56,7 +57,8 @@ const TABS = [
 
 function renderTabbar(hash) {
   const bar = document.getElementById('tabbar');
-  const section = hash.startsWith('#/split') || hash.startsWith('#/exercises') ? '#/settings' : hash.replace(/^(#\/[a-z]+).*/, '$1');
+  const section = hash.startsWith('#/split') || hash.startsWith('#/exercises') ? '#/settings'
+    : hash.startsWith('#/plan') ? '#/home' : hash.replace(/^(#\/[a-z]+).*/, '$1');
   bar.innerHTML = `<div class="tabbar-inner">${TABS.map(([h, ic, label]) => `
     <a class="tab ${section === h ? 'on' : ''}" href="${h}">
       ${icon(ic, 24)}<span>${label}</span>
@@ -143,6 +145,12 @@ function exerciseForm(f, isNew) {
         const i = f.muscles.indexOf(m);
         return `<button class="chip ${i >= 0 ? 'on' : ''}" data-act="exf-mu" data-v="${m}">${i === 0 ? '★ ' : ''}${m}</button>`;
       }).join('')}</div></div>
+      <div class="field"><label>Empfehlungen</label>
+        <div class="grid3">
+          <div><input class="input" inputmode="decimal" data-input="exf-inc" value="${esc(f.incStr)}" placeholder="${String(DEFAULT_STEP[f.equipment] || 2.5).replace('.', ',')}"><div class="small faint mt8">kg-Schritt</div></div>
+          <div><input class="input" inputmode="numeric" data-input="exf-min" value="${esc(f.minStr)}" placeholder="${DEFAULT_MIN}"><div class="small faint mt8">Wdh. von</div></div>
+          <div><input class="input" inputmode="numeric" data-input="exf-max" value="${esc(f.maxStr)}" placeholder="${DEFAULT_MAX}"><div class="small faint mt8">Wdh. bis</div></div>
+        </div></div>
       <div class="row between card tight mt8"><div><div style="font-weight:600">Gewicht pro Hantel/Seite</div><div class="small muted">z. B. 22 kg = je Kurzhantel</div></div>
         <button class="toggle ${f.perSide ? 'on' : ''}" data-act="exf-side" aria-label="Pro Seite"></button></div>
       <p id="exf-err" class="small danger hidden"></p>
@@ -153,11 +161,16 @@ function exerciseForm(f, isNew) {
 }
 
 export function editExerciseSheet(ex, { name = '', onSaved } = {}) {
+  const str = (n) => (n == null ? '' : String(n).replace('.', ','));
   const f = ex ? { ...ex, muscles: [...ex.muscles] } : { name, equipment: 'Maschine', muscles: [], perSide: false };
+  Object.assign(f, { incStr: str(ex?.increment), minStr: str(ex?.repMin), maxStr: str(ex?.repMax) });
   openSheet(exerciseForm(f, !ex), { form: f, ex, onSaved });
 }
 const refreshForm = () => { const c = sheet(); updateSheet(exerciseForm(c.form, !c.ex)); };
 INPUT['exf-name'] = (v) => { sheet().form.name = v; };
+INPUT['exf-inc'] = (v) => { sheet().form.incStr = v; };
+INPUT['exf-min'] = (v) => { sheet().form.minStr = v; };
+INPUT['exf-max'] = (v) => { sheet().form.maxStr = v; };
 ACT['exf-eq'] = (d) => {
   const f = sheet().form; f.equipment = d.v;
   if (d.v === 'Kurzhantel') f.perSide = true;
@@ -179,7 +192,17 @@ ACT['exf-save'] = async () => {
     err.classList.remove('hidden');
     return;
   }
-  const ex = c.ex ? { ...c.ex, ...f, name } : newExercise({ ...f, name });
+  const parse = (v, int) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) && n > 0 ? (int ? Math.round(n) : n) : null; };
+  const increment = parse(f.incStr), repMin = parse(f.minStr, true), repMax = parse(f.maxStr, true);
+  if (repMin && repMax && repMin > repMax) {
+    err.textContent = 'Der Wdh.-Bereich ist ungültig (von > bis).';
+    err.classList.remove('hidden');
+    return;
+  }
+  const { incStr, minStr, maxStr, ...fields } = f;
+  const ex = c.ex
+    ? { ...c.ex, ...fields, name, increment, repMin, repMax }
+    : newExercise({ ...fields, name, increment, repMin, repMax });
   await saveExercise(ex);
   closeSheet();
   toast(c.ex ? 'Übung gespeichert' : 'Übung angelegt');

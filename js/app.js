@@ -5,6 +5,7 @@ import { render, bindEvents, ui } from './core.js';
 import './views/workout.js';
 import './views/progress.js';
 import './views/settings.js';
+import './views/plan.js';
 
 async function start() {
   try {

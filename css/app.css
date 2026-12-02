@@ -252,3 +252,21 @@ textarea.input { min-height: 80px; resize: vertical; }
 .kv { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 0; }
 .kv + .kv { border-top: 1px solid var(--line); }
 .splash { display: flex; align-items: center; justify-content: center; min-height: 70dvh; color: var(--text-3); }
+
+/* ---------- recommendations ---------- */
+.rec { display: flex; align-items: flex-start; gap: 8px; margin: -2px 0 10px; padding: 9px 12px; border-radius: 12px; background: var(--accent-soft); color: var(--text); font-size: 13px; line-height: 1.35; }
+.rec .ic { color: var(--accent); margin-top: 1px; }
+.rec b { color: var(--accent); font-weight: 600; margin-right: 4px; }
+.rec.live { border: 1px solid var(--accent-line); }
+.set-in.adj::placeholder { color: var(--accent); opacity: 0.85; }
+.set-grid.plan { grid-template-columns: 38px 1fr 1fr 40px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+
+/* ---------- plans ---------- */
+.plan-card { display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 12px 12px 14px; }
+.plan-card.today { border-color: var(--accent-line); }
+.plan-date { width: 40px; height: 40px; border-radius: 12px; background: var(--surface-2); display: flex; align-items: center; justify-content: center; color: var(--accent); flex-shrink: 0; }
+.plan-date.missed { color: var(--text-3); }
+.section-title button { display: inline-flex; align-items: center; gap: 4px; }
+input[type="date"].input { min-height: 48px; }
+.card.link.row { display: flex; }

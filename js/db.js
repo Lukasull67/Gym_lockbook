@@ -1,8 +1,8 @@
 // Minimal promise wrapper around IndexedDB.
-// Stores: exercises, splits, workouts, sets, bodyweight, meta.
+// Stores: exercises, splits, workouts, sets, bodyweight, meta, plans.
 
 const DB_NAME = 'gym-logbook';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise;
 
@@ -28,6 +28,8 @@ export function openDB() {
         s.createIndex('date', 'date');
       }
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
+      // v2: planned workouts
+      if (!db.objectStoreNames.contains('plans')) db.createObjectStore('plans', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -89,7 +91,7 @@ export async function deleteByIndex(store, index, value) {
 /** Replace every store's contents in one transaction (used by backup import). */
 export async function replaceAll(data) {
   const db = await openDB();
-  const names = ['exercises', 'splits', 'workouts', 'sets', 'bodyweight', 'meta'];
+  const names = ['exercises', 'splits', 'workouts', 'sets', 'bodyweight', 'meta', 'plans'];
   const tx = db.transaction(names, 'readwrite');
   for (const n of names) {
     const os = tx.objectStore(n);
