@@ -111,9 +111,28 @@ ACT['plan-new'] = () => {
 ACT['plan-date-chip'] = (d) => { const c = sheet(); c.date = d.v; updateSheet(newPlanHtml(c)); };
 INPUT['plan-new-date'] = (v) => { if (v) sheet().date = v; };
 
+/** Plan for a split day that is still open (not being trained right now), if any. */
+export function openPlanForDay(dayId) {
+  const active = S.meta.activeWorkout?.planId;
+  return S.plans.find((p) => p.dayId === dayId && p.id !== active) || null;
+}
+
 ACT['plan-create'] = async (d) => {
   const c = sheet();
+  await createPlan(d.src, d.id, c.date);
+  closeSheet();
+};
+
+// "Planen" on the next-training card: open the existing plan or create one for today.
+ACT['plan-day'] = async (d) => {
+  const existing = openPlanForDay(d.day);
+  if (existing) { go(`#/plan/${existing.id}`); return; }
+  await createPlan('day', d.day, dayKey(new Date()));
+};
+
+async function createPlan(src, id, date) {
   const split = activeSplit();
+  const d = { src, id };
   let name = 'Training', splitId = null, dayId = null, exercises = [];
   if (d.src === 'day') {
     const day = split.days.find((x) => x.id === d.id);
@@ -129,11 +148,10 @@ ACT['plan-create'] = async (d) => {
     });
     exercises = blocks.filter((b) => exById(b.exerciseId)).map((b) => planExercise(b.exerciseId, b.types.length, b.types));
   }
-  const plan = { id: uid(), date: c.date, name, splitId, dayId, note: '', exercises, createdAt: new Date().toISOString() };
+  const plan = { id: uid(), date, name, splitId, dayId, note: '', exercises, createdAt: new Date().toISOString() };
   await savePlan(plan);
-  closeSheet();
   go(`#/plan/${plan.id}`);
-};
+}
 
 // ---------- plan editor ----------
 function planExCard(p, pe, idx) {

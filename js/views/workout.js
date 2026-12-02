@@ -2,9 +2,9 @@
 
 import { S, setMeta, exById, isBodyweight, activeSplit, splitById, saveWorkout, workoutById, setsOfWorkout, planById, deletePlan } from '../store.js';
 import { baseline, adjustNext } from '../recommend.js';
-import { plannedSection } from './plan.js';
+import { plannedSection, openPlanForDay } from './plan.js';
 import * as A from '../analytics.js';
-import { esc, icon, uid, num, fmt, fmtKg, fmtInt, relDay, fmtDateLong, fmtClock, fmtDuration, fmtDate } from '../util.js';
+import { esc, icon, uid, num, fmt, fmtKg, fmtInt, relDay, fmtDateLong, fmtClock, fmtDuration, fmtDate, dayKey } from '../util.js';
 import { openSheet, closeSheet, confirmSheet, toast } from '../ui.js';
 import { ACT, INPUT, route, render, go, afterRender, setLabel, exMeta, pickExercise } from '../core.js';
 
@@ -98,7 +98,16 @@ function heroHtml() {
     <h2>${esc(next.name)}</h2>
     <div class="muted">${esc(split.name)} · ${names.length} Übungen${last ? ` · zuletzt ${relDay(last)}` : ''}</div>
     <div class="chips">${names.slice(0, 5).map((n) => `<span class="chip">${esc(n)}</span>`).join('')}${names.length > 5 ? `<span class="chip">+${names.length - 5}</span>` : ''}</div>
-    <button class="btn primary block" data-act="start" data-split="${split.id}" data-day="${next.id}">${icon('play', 18)} Training starten</button>
+    <div class="hero-actions">
+      ${(() => {
+        const plan = openPlanForDay(next.id);
+        const due = plan && plan.date <= dayKey(new Date());
+        return `${due
+          ? `<button class="btn primary" data-act="plan-start" data-id="${plan.id}">${icon('play', 18)} Plan starten</button>`
+          : `<button class="btn primary" data-act="start" data-split="${split.id}" data-day="${next.id}">${icon('play', 18)} Training starten</button>`}
+        <button class="btn" data-act="plan-day" data-day="${next.id}">${icon(plan ? 'edit' : 'calendar', 18)} ${plan ? 'Plan öffnen' : 'Planen'}</button>`;
+      })()}
+    </div>
   </div>`;
 }
 

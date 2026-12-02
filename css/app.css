@@ -270,3 +270,5 @@ textarea.input { min-height: 80px; resize: vertical; }
 .section-title button { display: inline-flex; align-items: center; gap: 4px; }
 input[type="date"].input { min-height: 48px; }
 .card.link.row { display: flex; }
+.hero-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.hero-actions .btn { padding: 0 12px; white-space: nowrap; }
