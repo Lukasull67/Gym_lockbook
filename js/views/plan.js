@@ -199,7 +199,11 @@ function viewPlan(id) {
     <button class="btn block" data-act="plan-ex-add" data-id="${p.id}">${icon('plus', 18)} Übung hinzufügen</button>
     <div class="field mt24"><label>Notiz</label>
       <textarea class="input" data-input="plan-note" data-id="${p.id}" placeholder="Fokus heute: …">${esc(p.note || '')}</textarea></div>
-    <button class="btn primary block mt24" data-act="plan-start" data-id="${p.id}">${icon('play', 18)} Training starten</button>
+    <div class="grid2 mt24">
+      <button class="btn" data-act="plan-save" data-id="${p.id}">${icon('check', 18)} Speichern</button>
+      <button class="btn primary" data-act="plan-start" data-id="${p.id}">${icon('play', 18)} Starten</button>
+    </div>
+    <p class="small faint center mt8">Änderungen werden automatisch gespeichert. Starte den Plan später über „Heute“.</p>
     <div class="grid2 mt12">
       <button class="btn" data-act="plan-refresh" data-id="${p.id}">${icon('refresh', 18)} Ziele neu</button>
       <button class="btn danger" data-act="plan-delete" data-id="${p.id}">${icon('trash', 18)} Löschen</button>
@@ -209,8 +213,24 @@ function viewPlan(id) {
 // ---------- editor actions ----------
 const curPlan = () => planById((location.hash.match(/^#\/plan\/(.+)$/) || [])[1]);
 const findPE = (key) => curPlan()?.exercises.find((e) => e.key === key);
-let saveTimer;
-const savePlanSoon = (p) => { clearTimeout(saveTimer); saveTimer = setTimeout(() => savePlan(p), 300); };
+let saveTimer, pending = null;
+const savePlanSoon = (p) => {
+  clearTimeout(saveTimer); pending = p;
+  saveTimer = setTimeout(() => { pending = null; savePlan(p); }, 300);
+};
+/** Write a pending change right away (save button, start, app going to background). */
+const flushPlan = async () => {
+  clearTimeout(saveTimer);
+  if (pending) { const p = pending; pending = null; await savePlan(p); }
+};
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPlan(); });
+window.addEventListener('pagehide', flushPlan);
+
+ACT['plan-save'] = async (d) => {
+  await flushPlan();
+  await savePlan(planById(d.id));
+  go('#/home', () => toast('Plan gespeichert'));
+};
 
 INPUT['plan-w'] = (v, d) => { const s = findPE(d.ex)?.sets.find((x) => x.key === d.set); if (s) { s.weight = v; savePlanSoon(curPlan()); } };
 INPUT['plan-r'] = (v, d) => { const s = findPE(d.ex)?.sets.find((x) => x.key === d.set); if (s) { s.reps = v.replace(/[^0-9]/g, ''); savePlanSoon(curPlan()); } };
@@ -275,7 +295,7 @@ ACT['plan-delete'] = async (d) => {
   await deletePlan(d.id); toast('Plan gelöscht'); go('#/home');
 };
 ACT['plan-start'] = async (d) => {
-  clearTimeout(saveTimer);
+  await flushPlan();
   const p = planById(d.id);
   if (p) await savePlan(p);
   await startPlan(d.id);
