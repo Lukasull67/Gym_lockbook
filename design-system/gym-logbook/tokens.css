@@ -1,0 +1,84 @@
+/* Gym Logbook "Glass" tokens. Source of truth: css/app.css :root. */
+:root {
+  color-scheme: dark;
+
+  /* ---- color: backdrop + glass surfaces ---- */
+  --bg: #0c1420;
+  --bg-image: linear-gradient(165deg, #15233a 0%, #0c1420 42%, #0d1a1f 72%, #163236 100%);
+  --surface: rgba(255, 255, 255, 0.085);   /* cards, lists */
+  --surface-2: rgba(255, 255, 255, 0.11);  /* inputs, pills, inner panels */
+  --surface-3: rgba(255, 255, 255, 0.2);   /* pressed / selected */
+  --bar-bg: rgba(48, 65, 84, 0.78);        /* floating bar, blurred */
+  --sheet-bg: rgba(27, 41, 58, 0.94);      /* sheets, toasts, blurred */
+  --solid: #223247;                        /* fallback without transparency */
+  --edge: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --line: rgba(255, 255, 255, 0.12);
+  --line-2: rgba(255, 255, 255, 0.2);
+
+  /* ---- color: text (all ≥ 4.5:1 on every glass layer) ---- */
+  --text: #ffffff;
+  --text-2: #c3cdda;
+  --text-3: #b3bfce;
+
+  /* ---- color: actions + semantic, one cool family ---- */
+  --accent: #dcebfa;      /* primary button, switch fill */
+  --accent-ink: #0c1a2a;  /* text on accent and success */
+  --accent-text: #9fd0ff; /* ice blue: links, icons, chart line */
+  --accent-soft: rgba(159, 208, 255, 0.14);
+  --accent-text-strong: #bfe0ff;
+  --accent-line: rgba(159, 208, 255, 0.45);
+  --success: #8fe3cf;     /* completed sets */
+  --switch: #2f8f7b;      /* switch track, white knob */
+  --success-ink: #0c1a2a;
+  --success-text: #8fe3cf;
+  --success-soft: rgba(143, 227, 207, 0.14);
+  --gold: #ffe08a;        /* records */
+  --gold-soft: rgba(255, 224, 138, 0.14);
+  --gold-line: rgba(255, 224, 138, 0.4);
+  --danger: #ffb3ad;
+  --danger-soft: rgba(255, 110, 100, 0.16);
+  --info: #c6ccff;        /* drop sets */
+  --ring: #9fd0ff;
+  --scrim: rgba(4, 9, 16, 0.6);
+
+  /* ---- typography: SF Pro via the system font, iOS text sizes ---- */
+  --font: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-display: var(--font);
+  --fs-xs: 12px;   /* captions, tab labels, chart axes */
+  --fs-sm: 14px;   /* secondary text, labels */
+  --fs-md: 17px;   /* body, inputs, buttons */
+  --fs-lg: 18px;   /* set inputs */
+  --fs-xl: 20px;   /* section, card, sheet + bar titles */
+  --fs-2xl: 28px;  /* stat values, hero title */
+  --fs-3xl: 34px;  /* large page titles */
+  --lh-tight: 1.15;
+  --lh-snug: 1.3;
+  --lh-body: 1.45;
+
+  /* ---- spacing (4px grid) ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+
+  /* ---- shape, sizing, motion ---- */
+  --r-xl: 28px;
+  --r-lg: 26px;
+  --r-md: 22px;
+  --r-sm: 14px;
+  --r-xs: 8px;
+  --tap: 44px;     /* minimum touch target */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --r-full: 999px;
+  --tabbar-h: 64px;
+  --bar-bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) - 8px));
+  --blur: blur(22px) saturate(160%);
+  --ease-out: cubic-bezier(0.2, 0.9, 0.3, 1);
+  --t-fast: 150ms;
+  --t-med: 250ms;
+}

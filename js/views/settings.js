@@ -10,7 +10,7 @@ import { esc, icon, num, fmtKg, fmt, relDay, dayKey, uid } from '../util.js';
 import { openSheet, closeSheet, confirmSheet, toast } from '../ui.js';
 import { ACT, INPUT, CHANGE, route, render, go, ui, exMeta, pickExercise, editExerciseSheet } from '../core.js';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.5.0';
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
 // ======================= SETTINGS =======================
@@ -21,13 +21,13 @@ function viewSettings() {
   const lb = S.meta.lastBackupAt;
   const active = S.exercises.filter((e) => !e.archived).length;
   return `<header class="page-head"><h1>Mehr</h1></header>
-    ${!isStandalone() ? `<div class="card row mb16" style="border-color:var(--accent-line)">
+    ${!isStandalone() ? `<div class="card row mb16">
       <span class="icon-btn filled">${icon('download', 20, 'accent')}</span>
       <div class="grow small"><b>Als App installieren:</b> In Safari auf <b>Teilen</b> tippen → <b>Zum Home-Bildschirm</b>.</div></div>` : ''}
 
     <div class="section-title">Aktiver Split</div>
     ${split ? `<div class="card">
-      <div class="row between"><div><div style="font-size:20px;font-weight:700">${esc(split.name)}</div>
+      <div class="row between"><div><div style="font-family:var(--font-display);font-size:var(--fs-xl);font-weight:700">${esc(split.name)}</div>
         <div class="small muted">Rotation · ${split.days.length} Tage · so oft du willst</div></div>
         <span class="badge">Aktiv</span></div>
       <div class="chips mt12">${split.days.map((d) => `<span class="chip ${d.id === next?.id ? 'on' : ''}">${esc(d.name)}</span>`).join('')}</div>
@@ -42,16 +42,19 @@ function viewSettings() {
         <div class="grow"><div class="li-title">Übungen</div><div class="li-sub">${active} in deiner Bibliothek</div></div>${icon('chevR', 18, 'chev')}</a>
       <button class="li" data-act="bw-open"><span class="icon-btn filled">${icon('scale', 20, 'accent')}</span>
         <div class="grow"><div class="li-title">Körpergewicht</div><div class="li-sub">${bw ? `${fmtKg(bw.kg)} kg · ${relDay(bw.date)}` : 'Noch nicht eingetragen'}</div></div>${icon('chevR', 18, 'chev')}</button>
+      <div class="li"><span class="icon-btn filled">${icon('bolt', 20, 'accent')}</span>
+        <div class="grow"><div class="li-title">Reserve abfragen</div><div class="li-sub wrap">Nach jedem Satz tippen, wie viele Wdh. noch gegangen wären. Das macht Empfehlungen genauer.</div></div>
+        <button class="toggle ${S.meta.askRir !== false ? 'on' : ''}" data-act="toggle-rir" aria-label="Reserve abfragen"></button></div>
     </div>
 
     <div class="section-title">Daten</div>
     <div class="list">
       <button class="li" data-act="backup-export"><span class="icon-btn filled">${icon('download', 20, 'accent')}</span>
-        <div class="grow"><div class="li-title">Backup exportieren</div><div class="li-sub">${lb ? `Letztes Backup ${relDay(lb)}` : 'Noch kein Backup'} · z. B. in iCloud Drive sichern</div></div></button>
+        <div class="grow"><div class="li-title">Backup exportieren</div><div class="li-sub">${lb ? `Letztes Backup ${relDay(lb)}` : 'Noch kein Backup'}</div></div></button>
       <button class="li" data-act="backup-import"><span class="icon-btn filled">${icon('upload', 20, 'accent')}</span>
         <div class="grow"><div class="li-title">Backup importieren</div><div class="li-sub">Ersetzt alle aktuellen Daten</div></div></button>
       <button class="li" data-act="csv-export"><span class="icon-btn filled">${icon('table', 20, 'accent')}</span>
-        <div class="grow"><div class="li-title">CSV exportieren</div><div class="li-sub">Alle Sätze für Excel, Numbers oder Python</div></div></button>
+        <div class="grow"><div class="li-title">CSV exportieren</div><div class="li-sub">Für Excel, Numbers oder Python</div></div></button>
     </div>
     <input type="file" id="import-file" accept=".json,application/json" class="hidden" data-change="backup-file">
 
@@ -64,6 +67,8 @@ function viewSettings() {
     <button class="btn block danger mt16" data-act="reset-all">Alle Daten zurücksetzen</button>
     <p class="small faint center mt16">Alle Daten bleiben auf diesem Gerät. Mach regelmäßig ein Backup.</p>`;
 }
+
+ACT['toggle-rir'] = async () => { await setMeta('askRir', S.meta.askRir === false); render(); };
 
 // ---------- split switching ----------
 ACT['split-switch'] = () => {
@@ -105,8 +110,8 @@ function viewSplitEdit(id) {
       <div class="row">
         <input class="input title grow" data-change="day-name" data-split="${sp.id}" data-day="${d.id}" value="${esc(d.name)}" aria-label="Name des Tages">
         <div class="handle-btns">
-          <button class="icon-btn" data-act="day-move" data-split="${sp.id}" data-day="${d.id}" data-dir="-1" aria-label="Nach oben" ${di === 0 ? 'style="opacity:.3"' : ''}>${icon('up', 20)}</button>
-          <button class="icon-btn" data-act="day-move" data-split="${sp.id}" data-day="${d.id}" data-dir="1" aria-label="Nach unten" ${di === sp.days.length - 1 ? 'style="opacity:.3"' : ''}>${icon('down', 20)}</button>
+          <button class="icon-btn" data-act="day-move" data-split="${sp.id}" data-day="${d.id}" data-dir="-1" aria-label="Nach oben" ${di === 0 ? 'disabled' : ''}>${icon('up', 20)}</button>
+          <button class="icon-btn" data-act="day-move" data-split="${sp.id}" data-day="${d.id}" data-dir="1" aria-label="Nach unten" ${di === sp.days.length - 1 ? 'disabled' : ''}>${icon('down', 20)}</button>
           <button class="icon-btn" data-act="day-delete" data-split="${sp.id}" data-day="${d.id}" aria-label="Tag löschen">${icon('trash', 20)}</button>
         </div>
       </div>
@@ -117,11 +122,11 @@ function viewSplitEdit(id) {
           <div class="stepper"><button data-act="item-sets" data-split="${sp.id}" data-day="${d.id}" data-i="${ii}" data-dir="-1" aria-label="Weniger Sätze">${icon('minus', 16)}</button>
             <span>${it.targetSets}×</span>
             <button data-act="item-sets" data-split="${sp.id}" data-day="${d.id}" data-i="${ii}" data-dir="1" aria-label="Mehr Sätze">${icon('plus', 16)}</button></div>
-          <button class="icon-btn" data-act="item-move" data-split="${sp.id}" data-day="${d.id}" data-i="${ii}" aria-label="Nach oben" ${ii === 0 ? 'style="opacity:.3"' : ''}>${icon('up', 18)}</button>
+          <button class="icon-btn" data-act="item-move" data-split="${sp.id}" data-day="${d.id}" data-i="${ii}" aria-label="Nach oben" ${ii === 0 ? 'disabled' : ''}>${icon('up', 18)}</button>
           <button class="icon-btn" data-act="item-remove" data-split="${sp.id}" data-day="${d.id}" data-i="${ii}" aria-label="Entfernen">${icon('x', 18)}</button>
         </div>`;
       }).join('')}
-      <button class="text-btn row" style="gap:6px" data-act="item-add" data-split="${sp.id}" data-day="${d.id}">${icon('plus', 18)} Übung hinzufügen</button>
+      <button class="text-btn row" style="gap:var(--sp-2)" data-act="item-add" data-split="${sp.id}" data-day="${d.id}">${icon('plus', 18)} Übung hinzufügen</button>
     </div>`).join('')}
     <button class="btn block" data-act="day-add" data-split="${sp.id}">${icon('plus', 18)} Tag hinzufügen</button>
     <p class="small faint mt8 center">Die Satzzahl ist nur ein Startwert – im Training übernimmt die App die Sätze vom letzten Mal.</p>
@@ -239,14 +244,14 @@ CHANGE['backup-file'] = async (v, d, el) => {
 
 ACT['csv-export'] = async () => {
   const q = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const rows = [['datum', 'training', 'uebung', 'muskeln', 'satz', 'typ', 'gewicht_kg', 'wdh', 'e1rm_kg', 'pro_seite'].join(',')];
+  const rows = [['datum', 'training', 'uebung', 'muskeln', 'satz', 'typ', 'gewicht_kg', 'wdh', 'reserve', 'e1rm_kg', 'pro_seite'].join(',')];
   const byW = new Map(S.workouts.map((w) => [w.id, w]));
   [...S.sets].sort((a, b) => (byW.get(a.workoutId)?.date || '').localeCompare(byW.get(b.workoutId)?.date || '') || a.order - b.order)
     .forEach((s) => {
       const w = byW.get(s.workoutId); const ex = exById(s.exerciseId);
       if (!w) return;
       const e = isBodyweight(ex) ? null : A.e1rm(s.weight, s.reps);
-      rows.push([w.date.slice(0, 10), q(w.dayName), q(ex?.name), q(ex?.muscles.join('/')), s.order + 1, s.type, s.weight ?? '', s.reps, e ? e.toFixed(1) : '', ex?.perSide ? 1 : 0].join(','));
+      rows.push([w.date.slice(0, 10), q(w.dayName), q(ex?.name), q(ex?.muscles.join('/')), s.order + 1, s.type, s.weight ?? '', s.reps, s.rir ?? '', e ? e.toFixed(1) : '', ex?.perSide ? 1 : 0].join(','));
     });
   await shareOrDownload(`gym-logbook-${dayKey(new Date())}.csv`, rows.join('\n'), 'text/csv');
 };

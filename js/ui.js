@@ -2,9 +2,43 @@
 
 import { esc, icon, fmt, fmtDate } from './util.js';
 
+// ---------- accessibility ----------
+/**
+ * Expose visual state to assistive tech: pressed chips/segments/effort/set checks,
+ * switches, and the current tab. Runs after every render and sheet update.
+ */
+export function a11y(root = document) {
+  root.querySelectorAll('button.chip, .seg button, button.rir').forEach((b) => b.setAttribute('aria-pressed', b.classList.contains('on')));
+  root.querySelectorAll('.set-check').forEach((b) => b.setAttribute('aria-pressed', !!b.closest('.set-row.done')));
+  root.querySelectorAll('.toggle').forEach((b) => { b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', b.classList.contains('on')); });
+  root.querySelectorAll('.tab').forEach((t) => (t.classList.contains('on') ? t.setAttribute('aria-current', 'page') : t.removeAttribute('aria-current')));
+}
+
 // ---------- sheet ----------
 let sheetCtx = null;
+let sheetReturnFocus = null;
 export const sheet = () => sheetCtx;
+
+function labelSheet(el) {
+  const h = el.querySelector('h2');
+  if (h) { h.id = 'sheet-title'; el.setAttribute('aria-labelledby', 'sheet-title'); } else el.removeAttribute('aria-labelledby');
+  a11y(el);
+}
+
+const focusables = (el) => [...el.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+  .filter((x) => !x.disabled && x.offsetParent !== null);
+
+document.addEventListener('keydown', (e) => {
+  if (!sheetCtx) return;
+  const el = sheetCtx.root.querySelector('.sheet');
+  if (e.key === 'Escape') { e.preventDefault(); sheetCtx.root.querySelector('.sheet-backdrop').click(); return; }
+  if (e.key !== 'Tab') return;
+  const f = focusables(el);
+  if (!f.length) { e.preventDefault(); el.focus(); return; }
+  const first = f[0], last = f[f.length - 1];
+  if (e.shiftKey && (document.activeElement === first || document.activeElement === el)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
 
 /**
  * Open a bottom sheet. `ctx` is an object that sheet actions can use
@@ -12,19 +46,23 @@ export const sheet = () => sheetCtx;
  */
 export function openSheet(html, ctx = {}) {
   closeSheet();
+  if (!sheetReturnFocus) sheetReturnFocus = document.activeElement;
   const root = document.createElement('div');
   root.className = 'sheet-root';
-  root.innerHTML = `<div class="sheet-backdrop" data-act="sheet-close"></div>
-    <div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
+  root.innerHTML = `<div class="sheet-backdrop" data-act="sheet-close" aria-hidden="true"></div>
+    <div class="sheet" role="dialog" aria-modal="true" tabindex="-1"><div class="grab" aria-hidden="true"></div>${html}</div>`;
   document.body.appendChild(root);
   sheetCtx = { ...ctx, root };
   document.body.style.overflow = 'hidden';
-  return root.querySelector('.sheet');
+  const el = root.querySelector('.sheet');
+  labelSheet(el);
+  el.focus({ preventScroll: true });
+  return el;
 }
 
 export function updateSheet(html) {
   const el = sheetCtx?.root.querySelector('.sheet');
-  if (el) el.innerHTML = `<div class="grab"></div>${html}`;
+  if (el) { el.innerHTML = `<div class="grab" aria-hidden="true"></div>${html}`; labelSheet(el); }
   return el;
 }
 
@@ -33,6 +71,10 @@ export function closeSheet() {
   sheetCtx.root.remove();
   sheetCtx = null;
   document.body.style.overflow = '';
+  const back = sheetReturnFocus;
+  sheetReturnFocus = null;
+  // return focus to what opened the sheet (if it survived a re-render)
+  setTimeout(() => { if (!sheetCtx && back?.isConnected) back.focus({ preventScroll: true }); }, 0);
 }
 
 export function confirmSheet({ title, text = '', ok = 'OK', danger = false }) {
@@ -52,6 +94,8 @@ export function toast(text, { pr = false, ms = 2600 } = {}) {
   if (!el) {
     el = document.createElement('div');
     el.id = 'toast';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
     document.body.appendChild(el);
   }
   el.className = `toast${pr ? ' pr' : ''}`;
@@ -90,15 +134,17 @@ export function lineChart(points, { unit = '', height = 190 } = {}) {
        <text class="axis" x="${W - padR}" y="${H - 6}" text-anchor="end">${fmtDate(points[last].date)}</text>`
     : `<text class="axis" x="${W / 2}" y="${H - 6}" text-anchor="middle">${fmtDate(points[0].date)}</text>`;
   const bx = Math.min(Math.max(pts[best][0], 24), W - 24);
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Verlauf">
+  const first = points[0], latest = points[last];
+  const summary = `Verlauf: ${points.length} ${points.length === 1 ? 'Einheit' : 'Einheiten'}, von ${fmt(first.y, 1)} (${fmtDate(first.date)}) bis ${fmt(latest.y, 1)}${unit ? ' ' + unit : ''} (${fmtDate(latest.date)}), Bestwert ${fmt(points[best].y, 1)}${unit ? ' ' + unit : ''}`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(summary)}">
     <defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#d4ff3a" stop-opacity=".28"/><stop offset="1" stop-color="#d4ff3a" stop-opacity="0"/>
+      <stop offset="0" class="stop-a"/><stop offset="1" class="stop-b"/>
     </linearGradient></defs>
     ${grid}
     <line class="grid" x1="0" x2="${W}" y1="${H - padB}" y2="${H - padB}"/>
     ${points.length > 1 ? `<path d="${area}" fill="url(#ga)"/>` : ''}
-    <path d="${line}" fill="none" stroke="#d4ff3a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-    ${pts.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="${i === last ? 5 : 3}" fill="${i === last ? '#d4ff3a' : '#09090b'}" stroke="#d4ff3a" stroke-width="2"/>`).join('')}
+    <path class="line" d="${line}" fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    ${pts.map((p, i) => `<circle class="${i === last ? 'pt' : 'pt hollow'}" cx="${p[0]}" cy="${p[1]}" r="${i === last ? 5 : 3}" stroke-width="2"/>`).join('')}
     <text class="lbl" x="${bx}" y="${pts[best][1] - 11}" text-anchor="middle">${fmt(points[best].y, 1)}${unit ? ' ' + unit : ''}</text>
     ${xLabels}
   </svg>`;
@@ -112,5 +158,5 @@ export function sparkline(values) {
   const r = max - min || 1;
   const d = values.map((v, i) => `${i ? 'L' : 'M'}${((i / (values.length - 1)) * (W - 4) + 2).toFixed(1)},${(H - 3 - ((v - min) / r) * (H - 6)).toFixed(1)}`).join(' ');
   const up = values[values.length - 1] >= values[0];
-  return `<svg class="spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${d}" fill="none" stroke="${up ? '#d4ff3a' : '#6b6b76'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return `<svg class="spark ${up ? 'up' : ''}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${d}" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }

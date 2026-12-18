@@ -61,7 +61,7 @@ function planCard(p) {
   return `<div class="plan-card ${today ? 'today' : ''}">
     <a class="row grow" href="#/plan/${p.id}" style="min-width:0">
       <div class="plan-date ${missed ? 'missed' : ''}">${icon('calendar', 16)}</div>
-      <div class="grow" style="min-width:0"><div class="li-sub" style="margin:0 0 2px;${today ? 'color:var(--accent)' : ''}">${esc(planDayLabel(p.date))}</div>
+      <div class="grow" style="min-width:0"><div class="li-sub" style="margin:0 0 2px;${today ? 'color:var(--accent-text)' : ''}">${esc(planDayLabel(p.date))}</div>
         <div class="li-title">${esc(p.name)}</div>
         <div class="li-sub">${p.exercises.length} Übungen · ${sets} Sätze</div></div>
     </a>
@@ -95,7 +95,7 @@ function newPlanHtml(c) {
     </div>
     ${days.length ? `<div class="section-title">Aus deinem Split · ${esc(split.name)}</div>
       <div class="list">${days.map((d) => `<button class="li" data-act="plan-create" data-src="day" data-id="${d.id}">
-        <div class="grow"><div class="li-title">${esc(d.name)}${d.id === sug?.id ? ' <span class="badge" style="margin-left:6px">Nächster</span>' : ''}</div>
+        <div class="grow"><div class="li-title">${esc(d.name)}${d.id === sug?.id ? ' <span class="badge" style="margin-left:var(--sp-2)">Nächster</span>' : ''}</div>
         <div class="li-sub">${d.items.length} Übungen</div></div>${icon('chevR', 18, 'chev')}</button>`).join('')}</div>` : ''}
     ${recent.length ? `<div class="section-title">Training wiederholen</div>
       <div class="list">${recent.map((w) => `<button class="li" data-act="plan-create" data-src="workout" data-id="${w.id}">
@@ -166,9 +166,9 @@ function planExCard(p, pe, idx) {
       <div class="grow"><div class="ex-name">${esc(ex.name)}</div><div class="ex-meta">${idx + 1} / ${p.exercises.length} · ${esc(exMeta(ex))}</div></div>
       <button class="icon-btn" data-act="plan-ex-menu" data-ex="${pe.key}" aria-label="Optionen">${icon('more', 22)}</button>
     </div>
-    <div class="last">${icon('repeat', 16)}<div class="grow">${last
+    <div class="last">${last
       ? `<span>Letztes Mal:</span> <b>${last.sets.filter(A.isWorking).map((s) => setLabel(s, ex)).join(' · ')}</b>`
-      : 'Noch nie trainiert – trag deine Ziele selbst ein.'}</div></div>
+      : 'Noch nie trainiert – trag deine Ziele selbst ein.'}</div>
     ${bl ? `<div class="rec">${icon('bolt', 16)}<div class="grow"><b>Empfehlung</b> ${esc(bl.reason)}</div></div>` : ''}
     <div class="set-grid plan head"><span>Satz</span><span>Ziel ${bw ? '+kg' : 'kg'}</span><span>Ziel Wdh.</span><span></span></div>
     ${pe.sets.map((s) => {

@@ -5,8 +5,8 @@ import { baseline, adjustNext } from '../recommend.js';
 import { plannedSection, openPlanForDay } from './plan.js';
 import * as A from '../analytics.js';
 import { esc, icon, uid, num, fmt, fmtKg, fmtInt, relDay, fmtDateLong, fmtClock, fmtDuration, fmtDate, dayKey } from '../util.js';
-import { openSheet, closeSheet, confirmSheet, toast } from '../ui.js';
-import { ACT, INPUT, route, render, go, afterRender, setLabel, exMeta, pickExercise } from '../core.js';
+import { openSheet, closeSheet, confirmSheet, toast, sheet, updateSheet } from '../ui.js';
+import { ACT, INPUT, route, render, go, afterRender, barFor, setLabel, exMeta, pickExercise } from '../core.js';
 
 const draft = () => S.meta.activeWorkout;
 let saveTimer;
@@ -30,12 +30,13 @@ const planBase = (p) => {
  */
 export function draftExercise(exerciseId, targetSets = 3, planSets = null) {
   const wid = draft()?.id;
+  const noRec = draft()?.mode === 'backfill';
   const last = A.lastSession(exerciseId, wid);
   const sets = planSets
     ? planSets.map((p) => blankSet(p.type || 'normal'))
     : last ? last.sets.map((s) => blankSet(s.type)) : Array.from({ length: targetSets }, () => blankSet());
   const working = sets.filter((s) => s.type !== 'warmup').length;
-  const bl = baseline(exerciseId, { count: working, excludeWorkoutId: wid });
+  const bl = noRec ? null : baseline(exerciseId, { count: working, excludeWorkoutId: wid });
   let k = 0;
   sets.forEach((s, i) => {
     const fromPlan = planSets ? planBase(planSets[i]) : null;
@@ -55,7 +56,7 @@ function recompute(de) {
   const remaining = (from) => de.sets.slice(from).some((s) => !s.done && s.type !== 'warmup');
   if (li < 0 || !remaining(li + 1)) { de.live = null; return; }
   const d = de.sets[li];
-  const done = { w: num(d.weight), r: num(d.reps) };
+  const done = { w: num(d.weight), r: num(d.reps), rir: d.rir ?? null };
   const setNo = de.sets.slice(0, li + 1).filter((x) => x.type !== 'warmup').length;
   let first = null;
   for (let j = li + 1; j < de.sets.length; j++) {
@@ -73,14 +74,42 @@ function greeting() {
   return h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend';
 }
 
+const LEGS = ['Quadrizeps', 'Beinbeuger', 'Gesäß', 'Waden'];
+/** "Bereit für Beine?" – names what is next, unless you already trained today. */
+function headline() {
+  const next = A.nextDay(activeSplit());
+  const today = dayKey(new Date());
+  if (draft() || !next || S.workouts.some((w) => dayKey(new Date(w.date)) === today)) return greeting();
+  const main = next.items.map((i) => exById(i.exerciseId)?.muscles[0]).filter(Boolean);
+  const legs = main.filter((m) => LEGS.includes(m)).length;
+  return `Bereit für ${main.length && legs / main.length > 0.6 ? 'Beine' : esc(next.name)}?`;
+}
+
+/** First exercises of the next day with the target of their first working set. */
+function heroList(day, plan) {
+  const items = plan ? plan.exercises : day.items;
+  const rows = items.map((it) => {
+    const ex = exById(it.exerciseId);
+    if (!ex) return null;
+    const first = plan ? planBase(it.sets.find((s) => s.type !== 'warmup')) : baseline(ex.id, { count: it.targetSets })?.targets[0];
+    const target = first ? (isBodyweight(ex) && !first.w ? `${first.r} Wdh.` : first.w != null ? `${fmtKg(first.w)} × ${first.r}` : '') : '';
+    return `<div><span>${esc(ex.name)}</span><span>${target}</span></div>`;
+  }).filter(Boolean);
+  const more = rows.length - 4;
+  // never hide a single exercise behind "1 weitere"
+  return `<div class="hero-list">${more > 1
+    ? rows.slice(0, 4).join('') + `<div><span class="muted">und ${more} weitere</span></div>`
+    : rows.join('')}</div>`;
+}
+
 function heroHtml() {
   const aw = draft();
   if (aw) {
     const done = aw.exercises.reduce((a, e) => a + e.sets.filter((s) => s.done).length, 0);
     return `<div class="hero">
-      <span class="badge"><i class="dot"></i>${aw.mode === 'edit' ? 'Bearbeitung offen' : 'Training läuft'}</span>
+      <span class="badge"><i class="dot"></i>${{ edit: 'Bearbeitung offen', backfill: 'Nachtragen offen' }[aw.mode] || 'Training läuft'}</span>
       <h2>${esc(aw.dayName)}</h2>
-      <div class="muted">${done} Sätze erledigt${aw.mode !== 'edit' ? ` · seit ${fmtDuration((Date.now() - new Date(aw.startedAt)) / 60000)}` : ''}</div>
+      <div class="muted">${done} Sätze erledigt${aw.mode === 'new' ? ` · seit ${fmtDuration((Date.now() - new Date(aw.startedAt)) / 60000)}` : ''}</div>
       <a class="btn primary block mt16" href="#/workout">${icon('play', 18)} Fortsetzen</a>
     </div>`;
   }
@@ -92,21 +121,18 @@ function heroHtml() {
       <a class="btn primary block mt16" href="#/settings">Split wählen</a></div>`;
   }
   const last = A.lastTrainedDay(next.id);
-  const names = next.items.map((i) => exById(i.exerciseId)?.name).filter(Boolean);
+  const plan = openPlanForDay(next.id);
+  const due = plan && plan.date <= dayKey(new Date());
   return `<div class="hero">
-    <span class="badge">${icon('bolt', 14)} Als Nächstes</span>
-    <h2>${esc(next.name)}</h2>
-    <div class="muted">${esc(split.name)} · ${names.length} Übungen${last ? ` · zuletzt ${relDay(last)}` : ''}</div>
-    <div class="chips">${names.slice(0, 5).map((n) => `<span class="chip">${esc(n)}</span>`).join('')}${names.length > 5 ? `<span class="chip">+${names.length - 5}</span>` : ''}</div>
+    <div class="hero-top"><div><h2>${esc(next.name)}</h2>
+      <div class="muted">${(due ? plan.exercises : next.items).length} Übungen${last ? ` · zuletzt ${relDay(last)}` : ''}</div></div>
+      ${icon('dumbbell', 34, 'accent')}</div>
+    ${heroList(next, due ? plan : null)}
     <div class="hero-actions">
-      ${(() => {
-        const plan = openPlanForDay(next.id);
-        const due = plan && plan.date <= dayKey(new Date());
-        return `${due
-          ? `<button class="btn primary" data-act="plan-start" data-id="${plan.id}">${icon('play', 18)} Plan starten</button>`
-          : `<button class="btn primary" data-act="start" data-split="${split.id}" data-day="${next.id}">${icon('play', 18)} Training starten</button>`}
-        <button class="btn" data-act="plan-day" data-day="${next.id}">${icon(plan ? 'edit' : 'calendar', 18)} ${plan ? 'Plan öffnen' : 'Planen'}</button>`;
-      })()}
+      ${due
+        ? `<button class="btn primary" data-act="plan-start" data-id="${plan.id}">${icon('play', 18)} Plan starten</button>`
+        : `<button class="btn primary" data-act="start" data-split="${split.id}" data-day="${next.id}">${icon('play', 18)} Starten</button>`}
+      <button class="btn" data-act="plan-day" data-day="${next.id}">${plan ? 'Plan öffnen' : 'Planen'}</button>
     </div>
   </div>`;
 }
@@ -132,29 +158,29 @@ export function workoutListItem(w) {
   return `<a class="li" href="#/history/${w.id}">
     <div class="icon-btn filled">${icon('dumbbell', 20, 'accent')}</div>
     <div class="grow"><div class="li-title">${esc(w.dayName || 'Training')}</div>
-      <div class="li-sub">${fmtDate(w.date, { weekday: 'short', day: 'numeric', month: 'short' })} · ${sum.exercises} Übungen · ${sum.sets} Sätze</div></div>
+      <div class="li-sub">${fmtDate(w.date, { weekday: 'short', day: 'numeric', month: 'short' })} · ${sum.sets} ${sum.sets === 1 ? 'Satz' : 'Sätze'}</div></div>
     ${icon('chevR', 18, 'chev')}</a>`;
 }
 
 function viewHome() {
   const wk = A.weekSummary();
-  const since30 = Date.now() - 30 * 86400000;
-  const prs = A.prTimeline().filter((p) => new Date(p.date) >= since30).length;
+  const pr = A.prTimeline()[0];
   const recent = [...S.workouts].reverse().slice(0, 3);
   const lb = S.meta.lastBackupAt;
   const needBackup = S.workouts.length >= 5 && (!lb || (Date.now() - new Date(lb)) / 86400000 > 14);
   return `
-    <header class="page-head"><div><p class="eyebrow">${fmtDateLong(new Date())}</p><h1>${greeting()}</h1></div></header>
+    <header class="page-head"><div><p class="eyebrow">${fmtDateLong(new Date())}</p><h1>${headline()}</h1></div></header>
     ${heroHtml()}
+    <div class="grid2 mt12">
+      <a class="stat" href="#/history"><div class="stat-label">Diese Woche</div>
+        <div class="stat-value">${wk.count}<small>Training${wk.count === 1 ? '' : 's'}</small></div>
+        <div class="stat-sub">${wk.count ? `${wk.sets} Sätze · ${fmt(wk.volume / 1000, 1)} t` : `Ø ${fmt(wk.avg, 1)} pro Woche`}</div></a>
+      <a class="stat" href="${pr ? `#/progress/${pr.exerciseId}` : '#/progress'}"><div class="stat-label">Letzter Rekord</div>
+        <div class="stat-value ${pr ? 'gold' : ''}">${pr ? (pr.bw ? `${pr.reps}<small>Wdh.</small>` : `${fmtKg(pr.weight)}<small>kg × ${pr.reps}</small>`) : '–'}</div>
+        <div class="stat-sub">${pr ? esc(exById(pr.exerciseId)?.name) : 'Kommt mit deiner nächsten Steigerung'}</div></a>
+    </div>
     ${plannedSection()}
     ${otherDaysHtml()}
-    <div class="section-title">Diese Woche</div>
-    <div class="grid2">
-      <div class="stat"><div class="stat-label">Trainings</div><div class="stat-value">${wk.count}<small>Ø ${fmt(wk.avg, 1)}/Wo.</small></div></div>
-      <div class="stat"><div class="stat-label">Arbeitssätze</div><div class="stat-value">${wk.sets}</div></div>
-      <div class="stat"><div class="stat-label">Volumen</div><div class="stat-value">${fmtInt(wk.volume)}<small>kg</small></div></div>
-      <div class="stat"><div class="stat-label">Rekorde (30 Tage)</div><div class="stat-value ${prs ? 'gold' : ''}">${prs}</div></div>
-    </div>
     ${needBackup ? `<button class="card link row mt16" data-act="backup-export">
       <span class="icon-btn filled">${icon('download', 20, 'accent')}</span>
       <div class="grow"><div style="font-weight:600">Backup machen</div><div class="small muted">${lb ? `Letztes Backup ${relDay(lb)}` : 'Noch kein Backup'} – sichere deine Daten in iCloud.</div></div></button>` : ''}
@@ -173,11 +199,14 @@ function viewStart() {
       const last = A.lastTrainedDay(d.id);
       return `<button class="li" data-act="start" data-split="${split.id}" data-day="${d.id}">
         <div class="icon-btn filled">${icon(d.id === next?.id ? 'bolt' : 'dumbbell', 20, d.id === next?.id ? 'accent' : 'faint')}</div>
-        <div class="grow"><div class="li-title">${esc(d.name)} ${d.id === next?.id ? '<span class="badge" style="margin-left:6px">Nächster</span>' : ''}</div>
+        <div class="grow"><div class="li-title">${esc(d.name)} ${d.id === next?.id ? '<span class="badge" style="margin-left:var(--sp-2)">Nächster</span>' : ''}</div>
         <div class="li-sub">${d.items.length} Übungen${last ? ` · zuletzt ${relDay(last)}` : ''}</div></div>
         ${icon('play', 18, 'faint')}</button>`;
     }).join('')}</div>` : ''}
-    <button class="btn block mt16" data-act="start">${icon('plus', 18)} Freies Training</button>
+    <div class="grid2 mt16">
+      <button class="btn" data-act="start">${icon('plus', 18)} Freies Training</button>
+      <button class="btn" data-act="backfill">${icon('calendar', 18)} Nachtragen</button>
+    </div>
     ${plannedSection()}
     <p class="small faint center mt16">Du kannst jeden Tag beliebig oft trainieren – der Split schlägt nur die Reihenfolge vor.</p>`;
 }
@@ -232,7 +261,7 @@ function exCardHtml(de, idx, total) {
       <div class="grow"><div class="ex-name">${esc(ex.name)}</div><div class="ex-meta">${idx + 1} / ${total} · ${esc(exMeta(ex))}</div></div>
       <button class="icon-btn" data-act="ex-menu" data-ex="${de.key}" aria-label="Optionen">${icon('more', 22)}</button>
     </div>
-    <div class="last">${icon('repeat', 16)}<div class="grow">${lastTxt}</div></div>
+    <div class="last">${lastTxt}</div>
     ${de.live || de.note ? `<div class="rec ${de.live ? 'live' : ''}">${icon('bolt', 16)}<div class="grow"><b>${de.live ? 'Anpassung' : 'Empfehlung'}</b> ${esc(de.live || de.note)}</div></div>` : ''}
     <div class="set-grid head"><span>Satz</span><span>${bw ? '+kg' : 'kg'}</span><span>Wdh.</span><span></span></div>
     ${de.sets.map((s, i) => {
@@ -245,6 +274,8 @@ function exCardHtml(de, idx, total) {
           value="${esc(s.reps)}" placeholder="${ph.r ?? '–'}" aria-label="Wiederholungen">
         <button class="set-check" data-act="set-done" data-ex="${de.key}" data-set="${s.key}" aria-label="Satz abhaken">${icon('check', 22)}</button>
         ${s.pr ? `<div class="set-pr">${icon('trophy', 14)} ${esc(s.pr)}</div>` : ''}
+        ${s.done && s.type !== 'warmup' && S.meta.askRir !== false ? `<div class="rir-row"><span>Reserve</span>${[0, 1, 2, 3].map((v) =>
+          `<button class="rir ${s.rir === v ? 'on' : ''}" data-act="set-rir" data-ex="${de.key}" data-set="${s.key}" data-v="${v}" aria-label="${v} Wiederholungen in Reserve">${v === 3 ? '3+' : v}</button>`).join('')}</div>` : ''}
       </div></div>`;
     }).join('')}
     <div class="ex-foot">
@@ -257,26 +288,37 @@ function exCardHtml(de, idx, total) {
 function viewWorkout() {
   const w = draft();
   if (!w) return viewStart();
-  const doneSets = w.exercises.reduce((a, e) => a + e.sets.filter((s) => s.done).length, 0);
-  const allSets = w.exercises.reduce((a, e) => a + e.sets.length, 0);
   return `
-    <div class="wo-bar"><div class="row between">
-      <div class="grow"><h1>${esc(w.dayName)}</h1>
-        <div class="wo-timer">${w.mode === 'edit' ? `${icon('edit', 14)} ${fmtDate(w.startedAt, { day: 'numeric', month: 'long' })}` : `${icon('clock', 14)} <span id="wo-clock">${fmtClock(Date.now() - new Date(w.startedAt))}</span>`}
-          <span class="faint">· ${doneSets}/${allSets} Sätze</span></div></div>
-      <button class="btn primary sm" data-act="wo-finish">${w.mode === 'edit' ? 'Speichern' : 'Fertig'}</button>
-    </div></div>
+    <header class="wo-head"><h1>${esc(w.dayName)}</h1>
+      <a class="icon-btn filled" href="#/home" aria-label="Zur Übersicht, Training läuft weiter">${icon('home', 22)}</a></header>
+    ${w.mode !== 'new' ? `<div class="grid2 mb16">
+      <div class="field"><label>Datum und Uhrzeit</label><input class="input" type="datetime-local" data-input="wo-when" value="${localInput(w.startedAt)}" max="${localInput(new Date())}"></div>
+      <div class="field"><label>Dauer (min)</label><input class="input" inputmode="numeric" data-input="wo-dur" value="${esc(w.durationMin ?? '')}" placeholder="60"></div>
+    </div>` : ''}
     ${w.exercises.map((de, i) => exCardHtml(de, i, w.exercises.length)).join('')}
     <button class="btn block" data-act="ex-add">${icon('plus', 18)} Übung hinzufügen</button>
     <div class="field mt24"><label>Notiz</label>
       <textarea class="input" data-input="wo-note" placeholder="Gut geschlafen, Sitz Stufe 4 …">${esc(w.note)}</textarea></div>
-    <button class="btn block danger mt24" data-act="wo-discard">${w.mode === 'edit' ? 'Bearbeitung abbrechen' : 'Training verwerfen'}</button>`;
+    <button class="btn block danger mt24" data-act="wo-discard">${{ edit: 'Bearbeitung abbrechen', backfill: 'Nachtragen abbrechen' }[w.mode] || 'Training verwerfen'}</button>`;
 }
+
+/** The floating bar during a workout: time, progress, add exercise, finish. */
+barFor('#/workout', () => {
+  const w = draft();
+  if (!w) return null;
+  const sets = w.exercises.flatMap((e) => e.sets);
+  return `<div class="tabbar-inner wo-ctrl">
+    <div class="grow"><div class="time">${w.mode === 'new' ? `<span id="wo-clock">${fmtClock(Date.now() - new Date(w.startedAt))}</span>` : w.mode === 'edit' ? 'Bearbeiten' : 'Nachtragen'}</div>
+      <div class="count">${sets.filter((s) => s.done).length} von ${sets.length} Sätzen</div></div>
+    <button class="icon-btn" data-act="ex-add" aria-label="Übung hinzufügen">${icon('plus', 24)}</button>
+    <button class="btn primary" data-act="wo-finish">${w.mode === 'new' ? 'Fertig' : 'Speichern'}</button>
+  </div>`;
+});
 
 let clockTimer;
 const clockHook = (hash) => {
   clearInterval(clockTimer);
-  if (hash === '#/workout' && draft() && draft().mode !== 'edit') {
+  if (hash === '#/workout' && draft() && draft().mode === 'new') {
     clockTimer = setInterval(() => {
       const el = document.getElementById('wo-clock');
       if (el && draft()) el.textContent = fmtClock(Date.now() - new Date(draft().startedAt));
@@ -300,6 +342,14 @@ INPUT['set-w'] = (v, d, el) => {
 };
 INPUT['set-r'] = (v, d) => { const [, s] = findSet(d); if (!s) return; s.reps = v.replace(/[^0-9]/g, ''); saveDraft(); };
 INPUT['wo-note'] = (v) => { draft().note = v; saveDraft(); };
+INPUT['wo-when'] = (v) => { const d = new Date(v); if (v && !isNaN(d)) { draft().startedAt = d.toISOString(); saveDraft(); } };
+INPUT['wo-dur'] = (v) => { draft().durationMin = v.replace(/[^0-9]/g, ''); saveDraft(); };
+
+ACT['set-rir'] = async (d) => {
+  const [de, s] = findSet(d); if (!s) return;
+  s.rir = s.rir === +d.v ? null : +d.v;
+  recompute(de); await saveDraft(true); render();
+};
 
 ACT['set-done'] = async (d, el) => {
   const [de, s] = findSet(d); if (!s) return;
@@ -315,7 +365,7 @@ ACT['set-done'] = async (d, el) => {
   }
   s.done = true;
   const earlier = de.sets.slice(0, i).filter((x) => x.done).map((x) => ({ weight: num(x.weight), reps: num(x.reps), type: x.type }));
-  s.pr = A.prFor(de.exerciseId, { weight: num(s.weight), reps: num(s.reps), type: s.type }, { excludeWorkoutId: draft().id, earlier });
+  s.pr = draft().mode === 'backfill' ? null : A.prFor(de.exerciseId, { weight: num(s.weight), reps: num(s.reps), type: s.type }, { excludeWorkoutId: draft().id, earlier });
   if (s.pr) toast(`${s.pr}! ${setLabel({ weight: num(s.weight), reps: num(s.reps) }, exById(de.exerciseId))}`, { pr: true });
   recompute(de);
   await saveDraft(true);
@@ -378,7 +428,9 @@ ACT['ex-remove'] = async (d) => {
 
 ACT['wo-discard'] = async () => {
   const edit = draft().mode === 'edit';
-  const ok = await confirmSheet(edit
+  const ok = await confirmSheet(draft().mode === 'backfill'
+    ? { title: 'Nachtragen abbrechen?', text: 'Die eingetragenen Sätze werden verworfen.', ok: 'Abbrechen', danger: true }
+    : edit
     ? { title: 'Bearbeitung abbrechen?', text: 'Das gespeicherte Training bleibt unverändert.', ok: 'Abbrechen', danger: true }
     : { title: 'Training verwerfen?', text: 'Alle Sätze dieses Trainings gehen verloren.', ok: 'Verwerfen', danger: true });
   if (!ok) return;
@@ -389,6 +441,15 @@ ACT['wo-discard'] = async () => {
 
 ACT['wo-finish'] = async () => {
   const w = draft();
+  // a live workout that ran for hours was probably forgotten: ask for the real duration
+  const liveMin = Math.round((Date.now() - new Date(w.startedAt)) / 60000);
+  if (w.mode === 'new' && liveMin > 180 && !w.durationConfirmed) {
+    openSheet(`<h2>Wie lange hast du trainiert?</h2>
+      <p class="sub">Das Training läuft seit ${fmtDuration(liveMin)} – vermutlich wurde es nicht beendet.</p>
+      <div class="row"><input class="input grow" id="dur-in" inputmode="numeric" value="75" aria-label="Dauer in Minuten"><span class="muted">min</span></div>
+      <button class="btn primary block mt16" data-act="wo-finish-dur">Speichern</button>`);
+    return;
+  }
   // save every set that has reps (ticked or typed)
   const rows = [];
   w.exercises.forEach((de) => de.sets.forEach((s) => {
@@ -402,20 +463,20 @@ ACT['wo-finish'] = async () => {
   }
   const workout = {
     id: w.id, date: w.startedAt, splitId: w.splitId, dayId: w.dayId, dayName: w.dayName,
-    durationMin: w.mode === 'edit' ? w.durationMin : Math.max(1, Math.round((Date.now() - new Date(w.startedAt)) / 60000)),
+    durationMin: w.mode !== 'new' || w.durationConfirmed ? (num(w.durationMin) || 60) : Math.max(1, liveMin),
     note: w.note.trim(),
   };
   const sets = rows.map(({ de, s, reps }, order) => ({
     id: uid(), workoutId: w.id, exerciseId: de.exerciseId, order,
-    weight: num(s.weight), reps, type: s.type,
+    weight: num(s.weight), reps, type: s.type, rir: s.rir ?? null,
   }));
   await saveWorkout(workout, sets);
   if (w.planId && planById(w.planId)) await deletePlan(w.planId);
   await setMeta('activeWorkout', null);
   const prs = w.exercises.reduce((a, e) => a + e.sets.filter((s) => s.pr).length, 0);
   const volume = sets.filter(A.isWorking).reduce((a, s) => a + (s.weight || 0) * s.reps, 0);
-  if (w.mode === 'edit') { go(`#/history/${w.id}`, () => toast('Training aktualisiert')); return; }
-  go('#/home', () => openSheet(`<div class="center"><div class="badge" style="margin:8px auto 12px">${icon('check', 14)} Gespeichert</div>
+  if (w.mode !== 'new') { go(`#/history/${w.id}`, () => toast(w.mode === 'edit' ? 'Training aktualisiert' : 'Training nachgetragen')); return; }
+  go('#/home', () => openSheet(`<div class="center"><div class="badge" style="margin:var(--sp-2) auto var(--sp-3)">${icon('check', 14)} Gespeichert</div>
       <h2>Starkes Training</h2><p class="sub">${esc(w.dayName)} · ${fmtDateLong(w.startedAt)}</p></div>
     <div class="grid2">
       <div class="stat"><div class="stat-label">Dauer</div><div class="stat-value">${fmtInt(workout.durationMin)}<small>min</small></div></div>
@@ -441,6 +502,64 @@ export async function startPlan(planId) {
   go('#/workout');
 }
 
+ACT['wo-finish-dur'] = async () => {
+  const v = num(document.getElementById('dur-in').value);
+  if (!v || v < 1 || v > 600) { toast('Gib eine Dauer in Minuten ein'); return; }
+  Object.assign(draft(), { durationMin: Math.round(v), durationConfirmed: true });
+  closeSheet();
+  await ACT['wo-finish']();
+};
+
+// ---------- log a past workout ----------
+const localInput = (d) => {
+  d = new Date(d);
+  const p = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+function backfillHtml(c) {
+  const split = activeSplit();
+  const days = split?.days || [];
+  return `<h2>Training nachtragen</h2><p class="sub">Für ein Training, das du vergessen hast einzutragen.</p>
+    <div class="stack">
+      <div class="grid2">
+        <div class="field"><label>Datum</label><input class="input" type="date" data-input="bf-date" value="${c.date}" max="${dayKey(new Date())}"></div>
+        <div class="field"><label>Uhrzeit</label><input class="input" type="time" data-input="bf-time" value="${c.time}"></div>
+      </div>
+      <div class="field"><label>Dauer (min)</label><input class="input" inputmode="numeric" data-input="bf-dur" value="${c.dur}"></div>
+      <div class="field"><label>Welcher Tag?</label><div class="chips">
+        ${days.map((d) => `<button class="chip ${c.dayId === d.id ? 'on' : ''}" data-act="bf-day" data-v="${d.id}">${esc(d.name)}</button>`).join('')}
+        <button class="chip ${!c.dayId ? 'on' : ''}" data-act="bf-day" data-v="">Freies Training</button></div></div>
+      <button class="btn primary block mt8" data-act="bf-go">Sätze eintragen</button>
+    </div>`;
+}
+ACT.backfill = () => {
+  if (draft()) { toast('Beende zuerst das laufende Training'); go('#/workout'); return; }
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  const c = { date: dayKey(y), time: '18:00', dur: '60', dayId: A.nextDay(activeSplit())?.id || '' };
+  openSheet(backfillHtml(c), c);
+};
+INPUT['bf-date'] = (v) => { if (v) sheet().date = v; };
+INPUT['bf-time'] = (v) => { if (v) sheet().time = v; };
+INPUT['bf-dur'] = (v) => { sheet().dur = v.replace(/[^0-9]/g, ''); };
+ACT['bf-day'] = (d) => { const c = sheet(); c.dayId = d.v; updateSheet(backfillHtml(c)); };
+ACT['bf-go'] = async () => {
+  const c = sheet();
+  const when = new Date(`${c.date}T${c.time || '18:00'}`);
+  if (isNaN(when) || when > new Date()) { toast('Wähle ein Datum in der Vergangenheit'); return; }
+  const split = activeSplit();
+  const day = split?.days.find((x) => x.id === c.dayId);
+  const w = {
+    id: uid(), mode: 'backfill', startedAt: when.toISOString(), durationMin: c.dur || '60',
+    splitId: day ? split.id : null, dayId: day?.id || null, dayName: day?.name || 'Freies Training', note: '', exercises: [],
+  };
+  S.meta.activeWorkout = w;
+  w.exercises = (day?.items || []).filter((i) => exById(i.exerciseId)).map((i) => draftExercise(i.exerciseId, i.targetSets));
+  closeSheet();
+  await saveDraft(true);
+  go('#/workout');
+};
+
 /** Load a saved workout into the editor. */
 export async function editWorkout(id) {
   if (draft()) { toast('Beende zuerst das laufende Training'); go('#/workout'); return; }
@@ -450,7 +569,7 @@ export async function editWorkout(id) {
   for (const s of sets) {
     let de = exercises[exercises.length - 1];
     if (!de || de.exerciseId !== s.exerciseId) { de = { key: uid(), exerciseId: s.exerciseId, sets: [] }; exercises.push(de); }
-    de.sets.push({ key: uid(), weight: kgStr(s.weight), reps: String(s.reps), type: s.type, done: true, pr: null });
+    de.sets.push({ key: uid(), weight: kgStr(s.weight), reps: String(s.reps), type: s.type, done: true, pr: null, rir: s.rir ?? null });
   }
   S.meta.activeWorkout = {
     id: w.id, mode: 'edit', startedAt: w.date, durationMin: w.durationMin, splitId: w.splitId, dayId: w.dayId,

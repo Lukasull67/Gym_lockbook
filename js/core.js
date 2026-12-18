@@ -2,7 +2,7 @@
 
 import { S, exById, isBodyweight } from './store.js';
 import { icon, esc, fmtKg } from './util.js';
-import { sheet, closeSheet, openSheet, updateSheet } from './ui.js';
+import { sheet, closeSheet, openSheet, updateSheet, a11y } from './ui.js';
 import { MUSCLES, EQUIPMENT } from './data.js';
 import { DEFAULT_STEP, DEFAULT_MIN, DEFAULT_MAX } from './recommend.js';
 import { saveExercise, newExercise, exByName, exerciseHasSets, deleteExercise, saveSplit } from './store.js';
@@ -18,6 +18,7 @@ export const route = (re, fn) => routes.push([re, fn]);
 
 let afterHooks = [];
 export const afterRender = (fn) => afterHooks.push(fn);
+afterRender(() => a11y());
 
 const app = () => document.getElementById('app');
 
@@ -55,13 +56,20 @@ const TABS = [
   ['#/settings', 'settings', 'Mehr'],
 ];
 
+// A view can replace the tabs with its own controls (the live workout does).
+const bars = {};
+export const barFor = (hash, fn) => { bars[hash] = fn; };
+
 function renderTabbar(hash) {
   const bar = document.getElementById('tabbar');
+  const custom = bars[hash]?.();
+  bar.setAttribute('aria-label', custom ? 'Trainingssteuerung' : 'Navigation');
+  if (custom) { bar.innerHTML = custom; return; }
   const section = hash.startsWith('#/split') || hash.startsWith('#/exercises') ? '#/settings'
     : hash.startsWith('#/plan') ? '#/home' : hash.replace(/^(#\/[a-z]+).*/, '$1');
   bar.innerHTML = `<div class="tabbar-inner">${TABS.map(([h, ic, label]) => `
-    <a class="tab ${section === h ? 'on' : ''}" href="${h}">
-      ${icon(ic, 24)}<span>${label}</span>
+    <a class="tab ${section === h ? 'on' : ''}" href="${h}" aria-label="${label}">
+      ${icon(ic, 24)}${section === h ? `<span>${label}</span>` : ''}
       ${h === '#/workout' && S.meta.activeWorkout ? '<i class="live"></i>' : ''}
     </a>`).join('')}</div>`;
 }
@@ -96,6 +104,9 @@ export function setLabel(s, ex) {
   if (isBodyweight(ex)) return s.weight ? `+${fmtKg(s.weight)} kg × ${s.reps}` : `${s.reps} Wdh.`;
   return `${fmtKg(s.weight)} × ${s.reps}`;
 }
+
+/** Small " · R2" suffix for sets logged with reps in reserve. */
+export const rirTag = (s) => (s?.rir != null ? ` · R${s.rir >= 3 ? '3+' : s.rir}` : '');
 
 export const exMeta = (ex) =>
   [ex.muscles?.slice(0, 2).join(', '), ex.equipment, ex.perSide ? 'kg pro Hantel' : ''].filter(Boolean).join(' · ');

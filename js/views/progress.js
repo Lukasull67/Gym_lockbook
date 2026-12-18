@@ -4,7 +4,8 @@ import { S, exById, isBodyweight, workoutById, setsOfWorkout, deleteWorkout } fr
 import * as A from '../analytics.js';
 import { esc, icon, fmt, fmtKg, fmtInt, relDay, fmtDate, fmtDateLong, fmtMonth, fmtDuration } from '../util.js';
 import { lineChart, sparkline, confirmSheet, toast } from '../ui.js';
-import { ACT, INPUT, route, render, go, ui, setLabel, exMeta, editExerciseSheet } from '../core.js';
+import { ACT, INPUT, route, render, go, ui, setLabel, exMeta, editExerciseSheet, rirTag } from '../core.js';
+import { baseline } from '../recommend.js';
 import { workoutListItem, editWorkout } from './workout.js';
 
 // ======================= PROGRESS =======================
@@ -97,10 +98,11 @@ function viewExercise(id) {
   const prDates = new Set(A.prTimeline().filter((p) => p.exerciseId === id).map((p) => p.workoutId));
   const tile = (label, val, sub) => `<div class="stat"><div class="stat-label">${label}</div><div class="stat-value">${val}</div>${sub ? `<div class="small faint mt8">${sub}</div>` : ''}</div>`;
   return `<a class="back" href="#/progress">${icon('chevL', 20)} Fortschritt</a>
-    <header class="page-head"><div class="grow"><h1>${esc(ex.name)}</h1><p class="muted" style="margin:6px 0 0">${esc(exMeta(ex))}</p></div>
+    <header class="page-head"><div class="grow"><h1>${esc(ex.name)}</h1><p class="muted" style="margin:var(--sp-2) 0 0">${esc(exMeta(ex))}</p></div>
       <button class="icon-btn filled" data-act="ex-edit" data-id="${ex.id}" aria-label="Bearbeiten">${icon('edit', 20)}</button></header>
     <div class="seg mb16">${A.metricsFor(ex).map((k) => `<button class="${k === metric ? 'on' : ''}" data-act="metric" data-id="${id}" data-v="${k}">${A.METRICS[k].label}</button>`).join('')}</div>
     <div class="card">${lineChart(pts, { unit: m.unit })}</div>
+    ${insightCard(ex)}
     <div class="section-title">Rekorde</div>
     <div class="grid2">
       ${bw
@@ -117,20 +119,42 @@ function viewExercise(id) {
       <a class="li" href="#/history/${s.workout.id}" style="display:block">
         <div class="row between"><div class="li-title">${fmtDate(s.date, { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit' })}</div>
           <div class="small muted">${esc(s.workout.dayName || '')}</div></div>
-        <div class="set-line">${s.sets.map((x) => `<span class="set-pill ${x.type === 'warmup' ? 'warmup' : ''}">${setLabel(x, ex)}</span>`).join('')}
+        <div class="set-line">${s.sets.map((x) => `<span class="set-pill ${x.type === 'warmup' ? 'warmup' : ''}">${setLabel(x, ex)}${rirTag(x)}</span>`).join('')}
           ${prDates.has(s.workout.id) ? `<span class="set-pill pr">${icon('trophy', 12)} </span>` : ''}</div>
       </a>`).join('')}</div>` : '<div class="card muted center">Noch nicht trainiert.</div>'}`;
 }
+function insightCard(ex) {
+  const bl = baseline(ex.id);
+  if (!bl) return '';
+  const t = bl.targets;
+  const sets = t.map((x) => `<span class="set-pill">${x.w ? `${fmtKg(x.w)} × ` : ''}${x.r}</span>`).join('');
+  const m = bl.model;
+  const row = (k, v) => `<div class="kv"><span class="muted">${k}</span><span>${v}</span></div>`;
+  return `<div class="section-title">Nächstes Mal</div>
+    <div class="card">
+      <div class="set-line" style="margin-top:0">${sets}</div>
+      <div class="rec mt12" style="margin-bottom:0">${icon('bolt', 16)}<div class="grow">${esc(bl.reason)}</div></div>
+      ${m ? `<div class="mt8">
+        ${row('Kraftniveau (inkl. Reserve)', `${fmt(m.strength, 1)} kg`)}
+        ${row('Trend pro Einheit', m.trend != null ? `${m.trend >= 0 ? '+' : ''}${fmt(m.trend * 100, 1)} %` : 'ab 4 Einheiten')}
+        ${row('Wdh.-Bereich', `${m.cfg.min}–${m.cfg.max}${m.cfg.inferred ? ' (aus Verlauf)' : ''}`)}
+        ${row('Datenbasis', `${m.sessions.length} ${m.sessions.length === 1 ? 'Einheit' : 'Einheiten'} · ${m.confidence}`)}
+        ${m.plateau ? row('Status', '<span class="gold">Plateau</span>') : m.onBreak ? row('Status', `${m.daysOff} Tage Pause`) : ''}
+      </div>` : ''}
+    </div>`;
+}
+
 ACT.metric = (d) => { ui.metric[d.id] = d.v; render(); };
 ACT['ex-edit'] = (d) => editExerciseSheet(exById(d.id));
 
 // ======================= HISTORY =======================
 function viewHistory() {
   const ws = [...S.workouts].reverse();
-  if (!ws.length) return `<header class="page-head"><h1>Verlauf</h1></header><div class="empty">${icon('calendar', 40)}<h3>Noch keine Trainings</h3>Dein erstes Training erscheint hier.</div>`;
+  if (!ws.length) return `<header class="page-head"><h1>Verlauf</h1><button class="btn sm" data-act="backfill">${icon('plus', 16)} Nachtragen</button></header><div class="empty">${icon('calendar', 40)}<h3>Noch keine Trainings</h3>Dein erstes Training erscheint hier.</div>`;
   const groups = new Map();
   ws.forEach((w) => { const k = fmtMonth(w.date); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(w); });
-  return `<header class="page-head"><div><p class="eyebrow">${ws.length} Trainings</p><h1>Verlauf</h1></div></header>
+  return `<header class="page-head"><div><p class="eyebrow">${ws.length} Trainings</p><h1>Verlauf</h1></div>
+      <button class="btn sm" data-act="backfill">${icon('plus', 16)} Nachtragen</button></header>
     ${[...groups.entries()].map(([month, list]) => `<div class="section-title">${esc(month)}<span class="faint" style="text-transform:none;letter-spacing:0">${list.length}×</span></div>
       <div class="list">${list.map(workoutListItem).join('')}</div>`).join('')}`;
 }
@@ -159,7 +183,7 @@ function viewWorkoutDetail(id) {
       const ex = exById(b.exerciseId);
       return `<a class="li" href="#/progress/${b.exerciseId}" style="display:block">
         <div class="row between"><div class="li-title">${esc(ex?.name || 'Gelöschte Übung')}</div>${prEx.has(b.exerciseId) ? icon('trophy', 18, 'gold') : ''}</div>
-        <div class="set-line">${b.sets.map((s) => `<span class="set-pill ${s.type === 'warmup' ? 'warmup' : ''}">${s.type === 'warmup' ? 'W ' : s.type === 'drop' ? 'D ' : ''}${setLabel(s, ex)}</span>`).join('')}</div>
+        <div class="set-line">${b.sets.map((s) => `<span class="set-pill ${s.type === 'warmup' ? 'warmup' : ''}">${s.type === 'warmup' ? 'W ' : s.type === 'drop' ? 'D ' : ''}${setLabel(s, ex)}${rirTag(s)}</span>`).join('')}</div>
       </a>`;
     }).join('')}</div>
     <div class="grid2 mt24">

@@ -1,7 +1,7 @@
 // Offline support: cache the app shell, serve cached files first and
 // refresh them in the background so updates arrive on the next launch.
 
-const CACHE = 'gym-logbook-v2';
+const CACHE = 'gym-logbook-v6';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/core.js', './js/db.js', './js/store.js', './js/data.js',
@@ -25,7 +25,8 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  if (req.method !== 'GET') return;
+  if (new URL(req.url).origin !== location.origin) return;
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(req, { ignoreSearch: true });

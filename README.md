@@ -14,7 +14,8 @@ The interface is in German.
 - **Plan mode (optional):** plan a workout for today or a later day, starting from a split day, a past workout
   or an empty plan. Choose exercises, sets and target weight/reps, then start it with one tap from the home screen.
 - **Set recommendations:** targets for every set, adjusted live after each finished set (see below)
-- **Verlauf:** all workouts by month, edit or delete
+- **Verlauf:** all workouts by month, edit or delete. **Nachtragen** logs a past workout with date, time and duration.
+  Editing lets you change date and duration. If you forget to tap Fertig, the app asks for the real duration.
 - **Splits:** 10 templates (full body, Upper/Lower, PPL, PPL+UL, Torso/Limbs, Arnold, Bro, Push/Pull, custom),
   freely editable with any number of days. Switching splits keeps your whole history.
 - **Daten:** JSON backup (export/import, e.g. to iCloud Drive) and CSV export for analysis
@@ -27,16 +28,29 @@ The interface is in German.
 
 ## Recommendations
 
-`js/recommend.js` uses double progression in a rep range (default 6–10, adjustable per exercise along with the weight step).
+`js/recommend.js` uses a small strength model instead of a fixed "+1 rep" rule.
 
-- **Before the workout:** if every top-weight set last time reached the top of the range, the app suggests one weight step more,
-  starting at the bottom of the range. Otherwise it suggests the same weight with one more rep. Later sets keep last time's
-  rep drop-off and drop sets.
-- **After each set:** actual vs. target is compared via estimated 1RM (Epley), and the remaining sets are rescaled.
-  Clearly stronger means more weight, slightly weaker means fewer reps, and much weaker means less weight so the range
-  is still reachable. Each suggestion shows its reason.
-- **Default weight steps:** Kurzhantel 2 kg, everything else 2.5 kg. Bodyweight exercises add reps until 10+, then extra weight.
-  Warm-up sets are ignored.
+- **Strength level:** each set becomes an estimated 1RM (Epley) that counts the reps left in reserve. Sets without a
+  reserve value are treated as 1 rep short of failure. The level is the best of your last session and a weighted
+  average of the last three, so one bad day doesn't pull your targets down.
+- **Progression:** your own trend per session, from a regression over recent sessions, clamped to 0.5–3 %. With fewer
+  than 4 sessions it assumes 1.5 %. No progression after a 10+ day break or on a plateau.
+- **Breaks:** 10–21 days off holds your level. After 3 weeks the targets drop gradually, by up to 8 %.
+- **Targets:** the reps you can do with 1 rep in reserve. If that's above your rep range, the weight goes up by one
+  step and the reps are predicted for the new weight (e.g. 75×10 → 77.5×9). If it's below the range, the weight goes
+  down. Later sets follow your personal fatigue curve, learned from how much you usually drop from set to set.
+- **Rep range:** set per exercise, along with the weight step. Otherwise it's inferred from your history if you clearly
+  train outside 6–10 (e.g. ~14 reps → 12–16), and it's 6–10 if not.
+- **Plateau:** no new best in 4 sessions brings a hint to deload or change the rep range.
+- **After each set:** the set is compared with its target, and the remaining sets are rescaled. The optional reserve
+  tap (0 / 1 / 2 / 3+) makes this much more precise: 90×10 with 3+ left means you're strong today.
+- **Insights:** each exercise's progress page shows next time's targets, strength level, trend, rep range and
+  data basis.
+- **Default weight steps:** Kurzhantel 2 kg, everything else 2.5 kg. Bodyweight exercises add reps until the top of
+  the range, then extra weight. Warm-up sets are ignored.
+- **Science basis:** training close to failure (≈0–3 reps in reserve) is effective for hypertrophy, and RIR-based
+  autoregulation (Helms et al. 2016) adapts load to daily form. Epley is less accurate above ~12 reps, which is why
+  the targets are shown as ranges and stay conservative while there's little data.
 
 ## Data model
 
@@ -47,7 +61,7 @@ All data is stored in the browser's IndexedDB on the device (`js/db.js`, `js/sto
 | `exercises` | `id, name, muscles[], equipment, perSide, increment, repMin, repMax, archived` |
 | `splits` | `id, name, days[] → { id, name, items[] → { exerciseId, targetSets } }` |
 | `workouts` | `id, date, splitId, dayId, dayName, durationMin, note` |
-| `sets` | `id, workoutId, exerciseId, order, weight, reps, type (normal / warmup / drop)` |
+| `sets` | `id, workoutId, exerciseId, order, weight, reps, type (normal / warmup / drop), rir (optional)` |
 | `plans` | `id, date, name, splitId, dayId, exercises[] → { exerciseId, sets[] → { type, weight, reps } }` |
 | `bodyweight` | `id, date, kg` |
 | `meta` | active split, running workout, last backup, … |
