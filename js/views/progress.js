@@ -7,6 +7,7 @@ import { lineChart, sparkline, confirmSheet, toast } from '../ui.js';
 import { ACT, INPUT, route, render, go, ui, setLabel, exMeta, editExerciseSheet, rirTag } from '../core.js';
 import { baseline } from '../recommend.js';
 import { workoutListItem, editWorkout } from './workout.js';
+import { musclesTab } from './muscles.js';
 
 // ======================= PROGRESS =======================
 function trainedExercises() {
@@ -41,8 +42,6 @@ function exercisesTab() {
 function overviewTab() {
   const weeks = A.workoutsPerWeek(12);
   const maxW = Math.max(3, ...weeks.map((w) => w.count));
-  const muscles = A.muscleSets(7);
-  const maxM = Math.max(1, ...muscles.map((m) => m[1]));
   const prs = A.prTimeline().slice(0, 8);
   const total = S.workouts.length;
   const totalVol = S.sets.filter(A.isWorking).reduce((a, s) => a + (s.weight || 0) * (s.reps || 0), 0);
@@ -57,11 +56,6 @@ function overviewTab() {
         <div class="bar ${i === weeks.length - 1 ? 'on' : ''}" style="height:${(w.count / maxW) * 80}%"></div>
         <span class="bl">${i % 3 === 2 || i === weeks.length - 1 ? fmtDate(w.start, { day: 'numeric', month: 'numeric' }) : ''}</span></div>`).join('')}
     </div></div>
-    <div class="section-title">Sätze pro Muskel · 7 Tage</div>
-    <div class="card">${muscles.length ? muscles.map(([m, n]) => `
-      <div class="hbar"><span>${esc(m)}</span><div class="track"><div class="fill" style="width:${(n / maxM) * 100}%"></div></div><span class="num muted" style="text-align:right">${fmt(n, 1)}</span></div>`).join('')
-      : '<p class="muted center small">Keine Trainings in den letzten 7 Tagen.</p>'}
-      <p class="small faint mt8">Hauptmuskel zählt 1, Hilfsmuskeln 0,5 Sätze.</p></div>
     <div class="section-title">Neueste Rekorde</div>
     ${prs.length ? `<div class="list">${prs.map((p) => {
       const ex = exById(p.exerciseId);
@@ -70,13 +64,13 @@ function overviewTab() {
     }).join('')}</div>` : '<div class="card muted center small">Sobald du dich steigerst, erscheinen hier deine Rekorde.</div>'}`;
 }
 
+const PROGRESS_TABS = { exercises: ['Übungen', exercisesTab], muscles: ['Muskeln', musclesTab], overview: ['Überblick', overviewTab] };
 function viewProgress() {
   return `<header class="page-head"><h1>Fortschritt</h1></header>
-    <div class="seg mb16">
-      <button class="${ui.progressTab === 'exercises' ? 'on' : ''}" data-act="progress-tab" data-v="exercises">Übungen</button>
-      <button class="${ui.progressTab === 'overview' ? 'on' : ''}" data-act="progress-tab" data-v="overview">Überblick</button>
+    <div class="seg mb16">${Object.entries(PROGRESS_TABS).map(([k, [label]]) => `
+      <button class="${ui.progressTab === k ? 'on' : ''}" data-act="progress-tab" data-v="${k}">${label}</button>`).join('')}
     </div>
-    <div id="progress-body">${ui.progressTab === 'exercises' ? exercisesTab() : overviewTab()}</div>`;
+    <div id="progress-body">${PROGRESS_TABS[ui.progressTab][1]()}</div>`;
 }
 ACT['progress-tab'] = (d) => { ui.progressTab = d.v; render(); };
 INPUT['progress-q'] = (v) => {

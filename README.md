@@ -10,7 +10,9 @@ The interface is in German.
 - **Training:** each set is prefilled with last time's numbers, so one tap logs it. Warm-up and drop sets,
   instant record detection (weight, e1RM, reps), add/swap/reorder exercises, notes. Survives closing the app.
 - **Fortschritt:** chart per exercise (weight, e1RM, volume, reps), records, history,
-  workouts per week, sets per muscle group, latest records
+  workouts per week, latest records
+- **Muskeln (3D):** a figure you can turn. Muscles light up by sets in the last 7 days (full at 10+).
+  Tap a muscle to see its sets, last training and exercises
 - **Plan mode (optional):** plan a workout for today or a later day, starting from a split day, a past workout
   or an empty plan. Choose exercises, sets and target weight/reps, then start it with one tap from the home screen.
 - **Set recommendations:** targets for every set, adjusted live after each finished set (see below)
@@ -18,6 +20,7 @@ The interface is in German.
   Editing lets you change date and duration. If you forget to tap Fertig, the app asks for the real duration.
 - **Splits:** 10 templates (full body, Upper/Lower, PPL, PPL+UL, Torso/Limbs, Arnold, Bro, Push/Pull, custom),
   freely editable with any number of days. Switching splits keeps your whole history.
+- **Automatische Sicherung:** after every change the app commits the whole logbook to a private GitHub repo of yours
 - **Daten:** JSON backup (export/import, e.g. to iCloud Drive) and CSV export for analysis
 
 ## Install on the iPhone
@@ -52,6 +55,30 @@ The interface is in German.
   autoregulation (Helms et al. 2016) adapts load to daily form. Epley is less accurate above ~12 reps, which is why
   the targets are shown as ranges and stay conservative while there's little data.
 
+## Automatic backup
+
+iOS deletes all app data when the home screen icon is removed, so set this up once under
+**Mehr → Automatische Sicherung**: create a private repo, create a fine-grained token with
+*Contents: Read and write* for that repo only, and paste both into the app.
+
+- Runs about a second after each change. Offline changes are uploaded at the next start or when you're back online.
+- Every backup is a commit of `gym-logbook.json`, so older versions stay in the repo history.
+- After a reinstall, connect again and choose **Sicherung laden**. A fresh install never overwrites an existing backup on its own.
+- The token stays in the device's IndexedDB and is never part of a backup. Public repos are refused.
+- A running workout is saved to the backup once you tap **Fertig**.
+
+Code: `js/cloud.js`.
+
+## 3D figure
+
+- `js/body3d.js`: small WebGL2 renderer without a library. It only draws while something moves, to save battery.
+- `js/views/muscles.js`: the tab with figure, details and list. The list works without WebGL2 as well.
+- `models/body.bin` (~430 KB): half a body, mirrored by the app. Cached with the app, so it works offline.
+- `tools/build-body.mjs`: rebuilds the model from the original files and documents the file format.
+
+The model is based on [Z-Anatomy](https://www.z-anatomy.com) and BodyParts3D and is licensed under
+**CC BY-SA 4.0**, see [models/LICENSE.md](models/LICENSE.md). Keep the credit in the app when you share it.
+
 ## Data model
 
 All data is stored in the browser's IndexedDB on the device (`js/db.js`, `js/store.js`).
@@ -64,7 +91,7 @@ All data is stored in the browser's IndexedDB on the device (`js/db.js`, `js/sto
 | `sets` | `id, workoutId, exerciseId, order, weight, reps, type (normal / warmup / drop), rir (optional)` |
 | `plans` | `id, date, name, splitId, dayId, exercises[] → { exerciseId, sets[] → { type, weight, reps } }` |
 | `bodyweight` | `id, date, kg` |
-| `meta` | active split, running workout, last backup, … |
+| `meta` | active split, running workout, backup connection (`cloud`, never exported), … |
 
 - Sets point to **exercises**, not to split days, so you can switch splits without losing progress.
 - Derived values (e1RM by Epley, volume, records, sets per muscle) are **never stored**. They're computed

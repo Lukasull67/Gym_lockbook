@@ -298,15 +298,31 @@ input[type="date"].input { min-height: 48px; }
 .bars .bar { width: 100%; border-radius: 6px 6px 2px 2px; background: var(--surface-3); min-height: 4px; }
 .bars .bar.on { background: var(--accent-text); }
 .bars .bl { font-size: var(--fs-xs); color: var(--text-3); display: flex; justify-content: center; width: 0; height: 16px; white-space: nowrap; }
-.hbar { display: grid; grid-template-columns: 96px 1fr 36px; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); padding: var(--sp-2) 0; }
-.hbar .track { height: 10px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
-.hbar .fill { height: 100%; border-radius: 999px; background: var(--accent-text); }
 
 /* ---------- history ---------- */
 .set-line { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
 .set-pill { font-size: var(--fs-sm); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-xs); background: var(--surface-2); color: var(--text); font-variant-numeric: tabular-nums; }
 .set-pill.warmup { color: var(--gold); }
 .set-pill.pr { background: var(--gold-soft); color: var(--gold); }
+/* 3D muscle figure */
+.stage { position: relative; height: clamp(340px, 52dvh, 540px); margin: 0 calc(-1 * var(--sp-4)); background: radial-gradient(ellipse 46% 5% at 50% 96%, rgba(4, 9, 16, 0.55), transparent), radial-gradient(ellipse 60% 48% at 50% 45%, rgba(159, 208, 255, 0.13), transparent); }
+.body3d { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
+.body3d:active { cursor: grabbing; }
+.stage-note { position: absolute; inset: 45% var(--sp-8) auto; margin: 0; text-align: center; }
+.stage.off { height: auto; background: none; }
+.stage.off .stage-note { position: static; padding: var(--sp-4); }
+.stage-turn { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin: var(--sp-2) 0 var(--sp-4); }
+.legend { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); min-width: 0; white-space: nowrap; }
+.legend i { width: 56px; height: 6px; border-radius: var(--r-full); background: linear-gradient(90deg, #4d6076, #3a80c2 12%, #5cb2f5 55%, #b4e0ff); }
+.muscle-name { margin: 0; font-size: var(--fs-xl); line-height: var(--lh-snug); }
+.muscle-row { font-size: var(--fs-md); }
+.muscle-row.on { background: var(--surface-3); }
+.muscle-row .muscle-label { width: 104px; flex-shrink: 0; }
+.muscle-row .track { flex: 1; height: 8px; border-radius: var(--r-full); background: var(--surface-2); overflow: hidden; }
+.muscle-row .fill { display: block; height: 100%; border-radius: var(--r-full); background: var(--accent-text); }
+.muscle-row .num { width: 36px; text-align: right; }
+.credit { text-decoration: underline; }
+
 .kv { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-3); padding: var(--sp-3) 0; }
 .kv + .kv { border-top: 1px solid var(--line); }
 
@@ -394,6 +410,16 @@ input[type="date"].input { min-height: 48px; }
 
 /* ---------- disabled ---------- */
 button:disabled { opacity: 0.35; cursor: default; }
+
+.ic.danger { color: var(--danger); }
+.btn:disabled { opacity: 0.6; }
+
+/* ---------- numbered setup steps ---------- */
+.steps { list-style: none; counter-reset: step; margin: 0; padding: 0; display: grid; gap: var(--sp-5); }
+.steps > li { counter-increment: step; display: flex; gap: var(--sp-3); }
+.steps > li::before { content: counter(step); flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text-strong); display: flex; align-items: center; justify-content: center; font-size: var(--fs-sm); font-weight: 600; }
+.steps p { margin: var(--sp-1) 0 var(--sp-2); font-size: var(--fs-sm); line-height: var(--lh-snug); color: var(--text-2); }
+.steps .form-error, .form-error { color: var(--danger); font-size: var(--fs-sm); margin: var(--sp-2) 0 0; }
 
 /* iPhone SE (1st gen) and zoomed displays */
 @media (max-width: 350px) {

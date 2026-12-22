@@ -1,12 +1,13 @@
 // Offline support: cache the app shell, serve cached files first and
 // refresh them in the background so updates arrive on the next launch.
 
-const CACHE = 'gym-logbook-v6';
+const CACHE = 'gym-logbook-v8';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
-  './js/app.js', './js/core.js', './js/db.js', './js/store.js', './js/data.js',
+  './js/app.js', './js/core.js', './js/db.js', './js/store.js', './js/data.js', './js/cloud.js',
   './js/analytics.js', './js/recommend.js', './js/ui.js', './js/util.js',
   './js/views/workout.js', './js/views/progress.js', './js/views/settings.js', './js/views/plan.js',
+  './js/views/muscles.js', './js/body3d.js', './models/body.bin',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 

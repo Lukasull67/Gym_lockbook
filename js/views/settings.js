@@ -5,12 +5,13 @@ import {
   newDay, newItem, addBodyweight, exportData, importData, resetAll, setMeta, isBodyweight,
 } from '../store.js';
 import * as A from '../analytics.js';
+import * as C from '../cloud.js';
 import { TEMPLATES, MUSCLES } from '../data.js';
 import { esc, icon, num, fmtKg, fmt, relDay, dayKey, uid } from '../util.js';
-import { openSheet, closeSheet, confirmSheet, toast } from '../ui.js';
+import { openSheet, updateSheet, closeSheet, confirmSheet, toast, sheet } from '../ui.js';
 import { ACT, INPUT, CHANGE, route, render, go, ui, exMeta, pickExercise, editExerciseSheet } from '../core.js';
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.7.0';
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
 // ======================= SETTINGS =======================
@@ -49,6 +50,8 @@ function viewSettings() {
 
     <div class="section-title">Daten</div>
     <div class="list">
+      <button class="li" data-act="cloud-open"><span class="icon-btn filled">${icon('cloud', 20, C.cloud()?.error ? 'danger' : 'accent')}</span>
+        <div class="grow"><div class="li-title">Automatische Sicherung</div><div class="li-sub wrap">${esc(cloudStatus())}</div></div>${icon('chevR', 18, 'chev')}</button>
       <button class="li" data-act="backup-export"><span class="icon-btn filled">${icon('download', 20, 'accent')}</span>
         <div class="grow"><div class="li-title">Backup exportieren</div><div class="li-sub">${lb ? `Letztes Backup ${relDay(lb)}` : 'Noch kein Backup'}</div></div></button>
       <button class="li" data-act="backup-import"><span class="icon-btn filled">${icon('upload', 20, 'accent')}</span>
@@ -65,7 +68,7 @@ function viewSettings() {
       <div class="kv"><span class="muted">Daten</span><span>${S.workouts.length} Trainings · ${S.sets.length} Sätze</span></div>
     </div>
     <button class="btn block danger mt16" data-act="reset-all">Alle Daten zurücksetzen</button>
-    <p class="small faint center mt16">Alle Daten bleiben auf diesem Gerät. Mach regelmäßig ein Backup.</p>`;
+    <p class="small faint center mt16">Wenn du das App-Symbol vom Home-Bildschirm löschst, löscht iOS auch alle Daten in der App. ${C.cloud() ? 'Deine Sicherung auf GitHub bleibt erhalten.' : 'Richte deshalb die automatische Sicherung ein.'}</p>`;
 }
 
 ACT['toggle-rir'] = async () => { await setMeta('askRir', S.meta.askRir === false); render(); };
@@ -212,6 +215,115 @@ ACT['bw-save'] = async () => {
   await addBodyweight(v); closeSheet(); toast('Körpergewicht gespeichert'); render();
 };
 
+// ======================= AUTOMATIC BACKUP =======================
+const REPO_NAME = 'gym-logbook-backup';
+const when = (iso) => `${relDay(iso)}, ${new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr`;
+
+export function cloudStatus() {
+  const c = C.cloud();
+  if (!c) return 'Aus. Deine Daten liegen nur auf diesem Gerät.';
+  if (c.error && c.error.code !== 'offline') return `Gestoppt: ${c.error.message}`;
+  if (C.isSyncing()) return 'Wird gesichert …';
+  const last = c.lastAt ? `Zuletzt gesichert ${when(c.lastAt)}` : 'Noch nicht gesichert';
+  return c.dirty ? `${last}. Neue Änderungen folgen, sobald du online bist.` : last;
+}
+
+function setupHtml({ repo, token = '', error = '', busy = false }) {
+  const newRepo = `https://github.com/new?${new URLSearchParams({ name: REPO_NAME, visibility: 'private', description: 'Sicherung meines Gym Logbooks' })}`;
+  const newToken = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({ name: 'Gym Logbook', description: 'Automatische Sicherung', contents: 'write', expires_in: 'none' })}`;
+  return `<h2>Automatische Sicherung</h2>
+    <p class="sub">Die App speichert nach jeder Änderung in ein privates GitHub-Repo, das nur du siehst. Einmal einrichten, etwa 3 Minuten.</p>
+    <ol class="steps">
+      <li><div><b>Privates Repo anlegen</b><p>Alles ist ausgefüllt. Prüfe, dass „Private“ gewählt ist, und tippe auf „Create repository“.</p>
+        <a class="btn sm" href="${esc(newRepo)}" target="_blank" rel="noopener">Repo anlegen</a></div></li>
+      <li><div><b>Schlüssel erstellen</b><p>Wähle bei „Repository access“ die Option „Only select repositories“ und dann ${REPO_NAME}. Danach „Generate token“ und kopieren.</p>
+        <a class="btn sm" href="${esc(newToken)}" target="_blank" rel="noopener">Schlüssel erstellen</a></div></li>
+      <li><div class="grow"><b>Hier verbinden</b>
+        <div class="field mt8"><label>Repo</label><input class="input" id="cloud-repo" value="${esc(repo)}" placeholder="name/${REPO_NAME}" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+        <div class="field mt8"><label>Schlüssel</label><input class="input" id="cloud-token" type="password" value="${esc(token)}" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+        ${error ? `<p class="form-error" role="alert">${esc(error)}</p>` : ''}</div></li>
+    </ol>
+    <button class="btn primary block mt16" data-act="cloud-connect" ${busy ? 'disabled' : ''}>${busy ? 'Verbinde …' : 'Verbinden und sichern'}</button>
+    <p class="small faint mt8">Der Schlüssel bleibt auf diesem Gerät. Gib ihn niemandem weiter.</p>`;
+}
+
+const guessRepo = () => {
+  const owner = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : '';
+  return C.cloud()?.repo || (owner ? `${owner}/${REPO_NAME}` : '');
+};
+
+ACT['cloud-open'] = () => {
+  const c = C.cloud();
+  if (!c || c.error?.code === 'auth' || c.error?.code === 'missing') { openSheet(setupHtml({ repo: guessRepo(), error: c?.error?.message })); return; }
+  openSheet(`<h2>Automatische Sicherung</h2><p class="sub">${esc(cloudStatus())}</p>
+    <div class="card"><div class="kv"><span class="muted">Repo</span><span style="overflow-wrap:anywhere;text-align:right">${esc(c.repo)}</span></div>
+      <div class="kv"><span class="muted">Auf diesem Gerät</span><span>${S.workouts.length} Trainings</span></div></div>
+    <div class="stack mt16">
+      ${c.error?.code === 'conflict' ? '' : '<button class="btn primary block" data-act="cloud-now">Jetzt sichern</button>'}
+      <button class="btn ${c.error?.code === 'conflict' ? 'primary' : ''} block" data-act="cloud-compare">Sicherung ansehen und laden</button>
+      <button class="btn block ghost" data-act="cloud-off">Verbindung trennen</button>
+    </div>`);
+};
+
+/** Lets the user pick between the stored backup and the data on this device. */
+function chooseSheet(cfg, remote) {
+  const ws = remote.data.workouts || [];
+  const line = (list) => {
+    const last = list.map((w) => w.date).sort().pop();
+    return `${list.length} Training${list.length === 1 ? '' : 's'}${last ? `, letztes ${relDay(last)}` : ''}`;
+  };
+  openSheet(`<h2>Welche Daten willst du behalten?</h2>
+    <p class="sub">Auf GitHub liegt schon eine Sicherung.</p>
+    <div class="card"><div class="kv"><span class="muted">Sicherung</span><span>${line(ws)}</span></div>
+      <div class="kv"><span class="muted">Dieses Gerät</span><span>${line(S.workouts)}</span></div></div>
+    <div class="stack mt16">
+      <button class="btn ${ws.length >= S.workouts.length ? 'primary' : ''} block" data-act="cloud-restore">Sicherung laden</button>
+      <button class="btn ${ws.length < S.workouts.length ? 'primary' : ''} block" data-act="cloud-keep">Daten von diesem Gerät sichern</button>
+      <button class="btn block ghost" data-act="sheet-close">Abbrechen</button>
+    </div>
+    <p class="small faint mt8">„Sicherung laden“ ersetzt die Daten auf diesem Gerät. Ältere Sicherungen bleiben auf GitHub im Verlauf.</p>`, { cfg, remote });
+}
+
+const finishSync = async (ok) => {
+  closeSheet(); render();
+  toast(ok ? 'Alles gesichert' : C.cloud()?.error?.message || 'Sicherung folgt, sobald du online bist');
+};
+
+ACT['cloud-connect'] = async () => {
+  const repo = document.getElementById('cloud-repo').value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/(\.git)?\/*$/, '');
+  const token = document.getElementById('cloud-token').value.trim();
+  const fail = (error) => updateSheet(setupHtml({ repo, token, error }));
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { fail('Gib das Repo als name/repo an'); return; }
+  if (!token) { fail('Füge den Schlüssel ein'); return; }
+  const mine = sheet();
+  updateSheet(setupHtml({ repo, token, busy: true }));
+  let found;
+  try { found = await C.probe(repo, token); } catch (e) { if (sheet() === mine) fail(e.message); return; }
+  if (sheet() !== mine) return; // closed meanwhile
+  if (found.remote) chooseSheet(found.cfg, found.remote);
+  else await finishSync(await C.adopt(found.cfg, null));
+};
+ACT['cloud-now'] = async () => {
+  await setMeta('cloud', { ...C.cloud(), dirty: true });
+  await finishSync(await C.sync());
+};
+ACT['cloud-compare'] = async () => {
+  const cfg = C.cloud();
+  const remote = await C.fetchRemote(cfg);
+  if (remote) chooseSheet(cfg, remote); else toast('Noch keine Sicherung vorhanden');
+};
+ACT['cloud-keep'] = async () => { const { cfg, remote } = sheet(); await finishSync(await C.adopt(cfg, remote)); };
+ACT['cloud-restore'] = async () => {
+  const { cfg, remote } = sheet();
+  if (S.meta.activeWorkout) { closeSheet(); toast('Beende zuerst das laufende Training'); go('#/workout'); return; }
+  await C.restore(cfg, remote); toast('Sicherung geladen'); go('#/home');
+};
+ACT['cloud-off'] = async () => {
+  const ok = await confirmSheet({ title: 'Sicherung trennen?', text: 'Neue Trainings werden dann nicht mehr gesichert. Die Sicherung auf GitHub bleibt liegen.', ok: 'Trennen', danger: true });
+  if (!ok) return;
+  await C.disconnect(); toast('Sicherung getrennt'); render();
+};
+
 // ======================= BACKUP =======================
 async function shareOrDownload(filename, text, mime) {
   const blob = new Blob([text], { type: mime });
@@ -239,7 +351,7 @@ CHANGE['backup-file'] = async (v, d, el) => {
   const n = data.workouts?.length ?? 0;
   const ok = await confirmSheet({ title: 'Backup importieren?', text: `${n} Trainings werden geladen. Deine aktuellen Daten werden dabei ersetzt.`, ok: 'Importieren', danger: true });
   if (!ok) return;
-  await importData(data); toast('Backup importiert'); go('#/home');
+  await importData(data); C.sync(); toast('Backup importiert'); go('#/home');
 };
 
 ACT['csv-export'] = async () => {
@@ -257,8 +369,9 @@ ACT['csv-export'] = async () => {
 };
 
 ACT['reset-all'] = async () => {
-  const ok = await confirmSheet({ title: 'Alle Daten zurücksetzen?', text: 'Alle Trainings, Splits und Übungen werden gelöscht und der Startzustand wiederhergestellt. Mach vorher ein Backup – das lässt sich nicht rückgängig machen.', ok: 'Alles löschen', danger: true });
+  const ok = await confirmSheet({ title: 'Alle Daten zurücksetzen?', text: 'Alle Trainings, Splits und Übungen auf diesem Gerät werden gelöscht. Die automatische Sicherung wird getrennt, die Datei auf GitHub bleibt liegen.', ok: 'Alles löschen', danger: true });
   if (!ok) return;
+  await C.disconnect(); // must happen first, so the empty state is never uploaded
   await resetAll(); toast('Zurückgesetzt'); go('#/home');
 };
 

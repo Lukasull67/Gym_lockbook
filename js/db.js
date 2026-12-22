@@ -6,6 +6,10 @@ const DB_VERSION = 2;
 
 let dbPromise;
 
+// told about every change, so the automatic backup knows when to run
+let listener = () => {};
+export const onWrite = (fn) => { listener = fn; };
+
 export function openDB() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
@@ -61,7 +65,8 @@ export async function put(store, value) {
   const db = await openDB();
   const tx = db.transaction(store, 'readwrite');
   tx.objectStore(store).put(value);
-  return done(tx);
+  await done(tx);
+  listener(store, value);
 }
 
 export async function putMany(store, values) {
@@ -69,14 +74,16 @@ export async function putMany(store, values) {
   const tx = db.transaction(store, 'readwrite');
   const os = tx.objectStore(store);
   values.forEach((v) => os.put(v));
-  return done(tx);
+  await done(tx);
+  listener(store);
 }
 
 export async function del(store, key) {
   const db = await openDB();
   const tx = db.transaction(store, 'readwrite');
   tx.objectStore(store).delete(key);
-  return done(tx);
+  await done(tx);
+  listener(store);
 }
 
 export async function deleteByIndex(store, index, value) {
@@ -85,7 +92,8 @@ export async function deleteByIndex(store, index, value) {
   const os = tx.objectStore(store);
   const keys = await reqP(os.index(index).getAllKeys(value));
   keys.forEach((k) => os.delete(k));
-  return done(tx);
+  await done(tx);
+  listener(store);
 }
 
 /** Replace every store's contents in one transaction (used by backup import). */
@@ -98,5 +106,5 @@ export async function replaceAll(data) {
     os.clear();
     (data[n] || []).forEach((v) => os.put(v));
   }
-  return done(tx);
+  await done(tx);
 }

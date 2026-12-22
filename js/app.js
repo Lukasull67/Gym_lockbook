@@ -6,6 +6,8 @@ import './views/workout.js';
 import './views/progress.js';
 import './views/settings.js';
 import './views/plan.js';
+import { initCloud } from './cloud.js';
+import { sheet } from './ui.js';
 
 async function start() {
   try {
@@ -18,6 +20,8 @@ async function start() {
   }
   bindEvents();
   render({ keepScroll: false });
+  // show a new backup status where it is visible, but never under an open sheet
+  initCloud(() => { if (!sheet() && /^(#\/(home|settings)?)?$/.test(location.hash)) render(); });
 
   // Ask the browser to keep our data even under storage pressure.
   try { ui.persisted = await navigator.storage?.persist?.(); } catch { /* not supported */ }

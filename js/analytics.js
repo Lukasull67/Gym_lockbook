@@ -3,6 +3,7 @@
 
 import { S, exById, isBodyweight, workoutById, activeSplit } from './store.js';
 import { startOfWeek, daysBetween } from './util.js';
+import { MUSCLES } from './data.js';
 
 /** Epley estimate of the one-rep max. */
 export const e1rm = (w, r) => (!w || !r ? null : r === 1 ? w : w * (1 + r / 30));
@@ -139,17 +140,24 @@ export function prTimeline() {
   return events.reverse();
 }
 
-/** Working sets per muscle group within the last `days` days. */
-export function muscleSets(days = 7) {
+/** Per muscle group: working sets within the last `days` days, the exercises behind them, last training ever. */
+export function muscleStats(days = 7) {
   const since = Date.now() - days * 86400000;
-  const recent = new Set(S.workouts.filter((w) => new Date(w.date) >= since).map((w) => w.id));
-  const counts = {};
+  const out = new Map(MUSCLES.map((name) => [name, { name, sets: 0, last: null, byEx: new Map() }]));
   for (const s of S.sets) {
-    if (!recent.has(s.workoutId) || !isWorking(s)) continue;
-    const ex = exById(s.exerciseId);
-    (ex?.muscles || []).forEach((m, i) => { counts[m] = (counts[m] || 0) + (i === 0 ? 1 : 0.5); });
+    const w = workoutById(s.workoutId), ex = exById(s.exerciseId);
+    if (!w || !ex || !isWorking(s)) continue;
+    const recent = new Date(w.date) >= since;
+    ex.muscles.forEach((name, i) => {
+      const m = out.get(name);
+      if (!m) return;
+      if (!m.last || w.date > m.last) m.last = w.date;
+      if (!recent) return;
+      const n = i === 0 ? 1 : 0.5;
+      m.sets += n; m.byEx.set(ex, (m.byEx.get(ex) || 0) + n);
+    });
   }
-  return Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  return [...out.values()].map(({ byEx, ...m }) => ({ ...m, exercises: [...byEx].map(([ex, sets]) => ({ ex, sets })).sort((a, b) => b.sets - a.sets) }));
 }
 
 /** Workouts per calendar week for the last n weeks (oldest first). */

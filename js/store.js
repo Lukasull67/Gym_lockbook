@@ -194,18 +194,22 @@ export function exportData() {
     sets: S.sets,
     bodyweight: S.bodyweight,
     plans: S.plans,
-    meta: Object.entries(S.meta).filter(([k]) => k !== 'activeWorkout').map(([key, value]) => ({ key, value })),
+    // `cloud` holds the access token and must never leave the device
+    meta: Object.entries(S.meta).filter(([k]) => k !== 'activeWorkout' && k !== 'cloud').map(([key, value]) => ({ key, value })),
   };
 }
 
-export async function importData(data) {
+/** Replace all data. The automatic backup stays connected and uploads the imported data. */
+export async function importData(data, cloud = S.meta.cloud && { ...S.meta.cloud, dirty: true }) {
   if (!data || data.app !== 'gym-logbook' || !Array.isArray(data.workouts)) {
     throw new Error('Diese Datei ist kein Gym-Logbook-Backup.');
   }
   if ((data.schemaVersion || 1) > SCHEMA_VERSION) {
     throw new Error('Das Backup stammt aus einer neueren App-Version.');
   }
-  await db.replaceAll(data);
+  const meta = (data.meta || []).filter((m) => m.key !== 'cloud' && m.key !== 'activeWorkout');
+  if (cloud) meta.push({ key: 'cloud', value: cloud });
+  await db.replaceAll({ ...data, meta });
   await load();
 }
 

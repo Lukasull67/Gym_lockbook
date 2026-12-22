@@ -2,6 +2,7 @@
 
 import { S, setMeta, exById, isBodyweight, activeSplit, splitById, saveWorkout, workoutById, setsOfWorkout, planById, deletePlan } from '../store.js';
 import { baseline, adjustNext } from '../recommend.js';
+import { cloud } from '../cloud.js';
 import { plannedSection, openPlanForDay } from './plan.js';
 import * as A from '../analytics.js';
 import { esc, icon, uid, num, fmt, fmtKg, fmtInt, relDay, fmtDateLong, fmtClock, fmtDuration, fmtDate, dayKey } from '../util.js';
@@ -162,14 +163,26 @@ export function workoutListItem(w) {
     ${icon('chevR', 18, 'chev')}</a>`;
 }
 
+/** Shown until the automatic backup is set up, and whenever it stopped working. */
+function backupNotice() {
+  const c = cloud();
+  const stale = c?.dirty && c.lastAt && (Date.now() - new Date(c.lastAt)) / 86400000 > 3;
+  const stopped = c?.error && c.error.code !== 'offline';
+  if (c && !stopped && !stale) return '';
+  return `<button class="card link row mb16" data-act="cloud-open">
+    <span class="icon-btn filled">${icon('cloud', 20, c ? 'danger' : 'accent')}</span>
+    <div class="grow"><div style="font-weight:600">${c ? 'Sicherung prüfen' : 'Trainings automatisch sichern'}</div>
+      <div class="small muted">${c ? esc(stopped ? c.error.message : `Letzte Sicherung ${relDay(c.lastAt)}`) : 'Noch nicht eingerichtet. Deine Daten liegen nur auf diesem Gerät.'}</div></div>
+    ${icon('chevR', 18, 'chev')}</button>`;
+}
+
 function viewHome() {
   const wk = A.weekSummary();
   const pr = A.prTimeline()[0];
   const recent = [...S.workouts].reverse().slice(0, 3);
-  const lb = S.meta.lastBackupAt;
-  const needBackup = S.workouts.length >= 5 && (!lb || (Date.now() - new Date(lb)) / 86400000 > 14);
   return `
     <header class="page-head"><div><p class="eyebrow">${fmtDateLong(new Date())}</p><h1>${headline()}</h1></div></header>
+    ${backupNotice()}
     ${heroHtml()}
     <div class="grid2 mt12">
       <a class="stat" href="#/history"><div class="stat-label">Diese Woche</div>
@@ -181,9 +194,6 @@ function viewHome() {
     </div>
     ${plannedSection()}
     ${otherDaysHtml()}
-    ${needBackup ? `<button class="card link row mt16" data-act="backup-export">
-      <span class="icon-btn filled">${icon('download', 20, 'accent')}</span>
-      <div class="grow"><div style="font-weight:600">Backup machen</div><div class="small muted">${lb ? `Letztes Backup ${relDay(lb)}` : 'Noch kein Backup'} – sichere deine Daten in iCloud.</div></div></button>` : ''}
     <div class="section-title">Letzte Trainings ${recent.length ? '<a class="text-btn" href="#/history">Alle</a>' : ''}</div>
     ${recent.length ? `<div class="list">${recent.map(workoutListItem).join('')}</div>`
       : '<div class="card muted center">Noch keine Trainings. Starte dein erstes!</div>'}`;
