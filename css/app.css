@@ -311,6 +311,23 @@ input[type="date"].input { min-height: 48px; }
 .stage-note { position: absolute; inset: 45% var(--sp-8) auto; margin: 0; text-align: center; }
 .stage.off { height: auto; background: none; }
 .stage.off .stage-note { position: static; padding: var(--sp-4); }
+.demo-stage { height: clamp(260px, 44dvh, 420px); }
+.bar-stage { height: 200px; background: radial-gradient(ellipse 55% 55% at 50% 50%, rgba(159, 208, 255, 0.13), transparent); }
+.demo-stage.off, .bar-stage.off { height: auto; }
+.demo-play { margin-top: var(--sp-3); }
+.demo-cue { margin: var(--sp-4) 0 0; }
+.icon-btn.accent { color: var(--accent-text); }
+.plate-line { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--tap); margin-bottom: var(--sp-2); padding: 0 var(--sp-3); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); font-size: var(--fs-sm); text-align: left; }
+.plate-line span { flex: 1; min-width: 0; }
+.plate-line:active { background: var(--surface-3); }
+.plate-step { margin: var(--sp-2) 0 var(--sp-3); }
+.plate-row { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2) var(--sp-4); min-height: 24px; font-variant-numeric: tabular-nums; }
+.plate { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.plate i { width: 14px; height: 14px; border-radius: var(--r-full); border: 1px solid var(--line-2); }
+.p20 i { background: #3f7fd0; } .p10 i { background: #4da583; } .p5 i { background: #a3b3c4; } .p2_5 i { background: #5b6f88; } .p1_25 i { background: #8496a9; } /* same as PLATES in js/3d/gear.js */
+.plate-text { margin: var(--sp-2) 0 0; text-align: center; }
+.trophy { position: fixed; left: 50%; top: calc(var(--safe-top) + 72px); width: min(340px, 92vw); height: 260px; transform: translateX(-50%); z-index: 59; pointer-events: none; background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(8, 14, 23, 0.8), transparent); transition: opacity 350ms; }
+.trophy.out { opacity: 0; }
 .stage-turn { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin: var(--sp-2) 0 var(--sp-4); }
 .legend { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); min-width: 0; white-space: nowrap; }
 .legend i { width: 56px; height: 6px; border-radius: var(--r-full); background: linear-gradient(90deg, #4d6076, #3a80c2 12%, #5cb2f5 55%, #b4e0ff); }

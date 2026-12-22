@@ -8,6 +8,7 @@ import { ACT, INPUT, route, render, go, ui, setLabel, exMeta, editExerciseSheet,
 import { baseline } from '../recommend.js';
 import { workoutListItem, editWorkout } from './workout.js';
 import { musclesTab } from './muscles.js';
+import { hasDemo } from './demo.js';
 
 // ======================= PROGRESS =======================
 function trainedExercises() {
@@ -94,6 +95,7 @@ function viewExercise(id) {
   return `<a class="back" href="#/progress">${icon('chevL', 20)} Fortschritt</a>
     <header class="page-head"><div class="grow"><h1>${esc(ex.name)}</h1><p class="muted" style="margin:var(--sp-2) 0 0">${esc(exMeta(ex))}</p></div>
       <button class="icon-btn filled" data-act="ex-edit" data-id="${ex.id}" aria-label="Bearbeiten">${icon('edit', 20)}</button></header>
+    ${hasDemo(ex) ? `<button class="btn block mb16" data-act="demo" data-id="${ex.id}">${icon('figure', 20)} Ausführung ansehen</button>` : ''}
     <div class="seg mb16">${A.metricsFor(ex).map((k) => `<button class="${k === metric ? 'on' : ''}" data-act="metric" data-id="${id}" data-v="${k}">${A.METRICS[k].label}</button>`).join('')}</div>
     <div class="card">${lineChart(pts, { unit: m.unit })}</div>
     ${insightCard(ex)}

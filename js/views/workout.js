@@ -4,6 +4,7 @@ import { S, setMeta, exById, isBodyweight, activeSplit, splitById, saveWorkout, 
 import { baseline, adjustNext } from '../recommend.js';
 import { cloud } from '../cloud.js';
 import { plannedSection, openPlanForDay } from './plan.js';
+import { hasDemo, plateLine, platesSheet, celebrate } from './demo.js';
 import * as A from '../analytics.js';
 import { esc, icon, uid, num, fmt, fmtKg, fmtInt, relDay, fmtDateLong, fmtClock, fmtDuration, fmtDate, dayKey } from '../util.js';
 import { openSheet, closeSheet, confirmSheet, toast, sheet, updateSheet } from '../ui.js';
@@ -257,6 +258,21 @@ function tagLabel(de, i) {
   return de.sets.slice(0, i + 1).filter((x) => x.type === 'normal').length;
 }
 
+/** Weight of the next open set (typed or suggested), for the plates. */
+function nextWeight(de) {
+  const i = de.sets.findIndex((s) => !s.done);
+  return i < 0 ? num(de.sets[de.sets.length - 1]?.weight) : num(de.sets[i].weight) ?? placeholders(de, i).w;
+}
+function plateButton(de, ex) {
+  const text = plateLine(ex, nextWeight(de));
+  return text ? `<button class="plate-line" data-act="plates" data-ex="${de.key}">${icon('dumbbell', 18)}<span>${esc(text)}</span>${icon('chevR', 16, 'faint')}</button>` : '';
+}
+const refreshPlateLine = (de) => {
+  const el = document.querySelector(`[data-card="${de.key}"] .plate-line span`);
+  if (el) el.textContent = plateLine(exById(de.exerciseId), nextWeight(de));
+};
+ACT.plates = (d) => { const de = findDE(d.ex); platesSheet(exById(de.exerciseId), nextWeight(de), () => refreshPlateLine(de)); };
+
 function exCardHtml(de, idx, total) {
   const ex = exById(de.exerciseId);
   if (!ex) return '';
@@ -269,10 +285,12 @@ function exCardHtml(de, idx, total) {
   return `<section class="ex-card ${complete ? 'complete' : ''}" data-card="${de.key}">
     <div class="ex-head">
       <div class="grow"><div class="ex-name">${esc(ex.name)}</div><div class="ex-meta">${idx + 1} / ${total} · ${esc(exMeta(ex))}</div></div>
+      ${hasDemo(ex) ? `<button class="icon-btn accent" data-act="demo" data-id="${ex.id}" aria-label="Ausführung von ${esc(ex.name)} ansehen">${icon('figure', 22)}</button>` : ''}
       <button class="icon-btn" data-act="ex-menu" data-ex="${de.key}" aria-label="Optionen">${icon('more', 22)}</button>
     </div>
     <div class="last">${lastTxt}</div>
     ${de.live || de.note ? `<div class="rec ${de.live ? 'live' : ''}">${icon('bolt', 16)}<div class="grow"><b>${de.live ? 'Anpassung' : 'Empfehlung'}</b> ${esc(de.live || de.note)}</div></div>` : ''}
+    ${plateButton(de, ex)}
     <div class="set-grid head"><span>Satz</span><span>${bw ? '+kg' : 'kg'}</span><span>Wdh.</span><span></span></div>
     ${de.sets.map((s, i) => {
       const ph = placeholders(de, i);
@@ -349,6 +367,7 @@ INPUT['set-w'] = (v, d, el) => {
     const i = +inp.dataset.i;
     if (i > +d.i) { const ph = placeholders(de, i); if (ph.w != null) inp.placeholder = kgStr(ph.w); }
   });
+  refreshPlateLine(de);
 };
 INPUT['set-r'] = (v, d) => { const [, s] = findSet(d); if (!s) return; s.reps = v.replace(/[^0-9]/g, ''); saveDraft(); };
 INPUT['wo-note'] = (v) => { draft().note = v; saveDraft(); };
@@ -377,6 +396,7 @@ ACT['set-done'] = async (d, el) => {
   const earlier = de.sets.slice(0, i).filter((x) => x.done).map((x) => ({ weight: num(x.weight), reps: num(x.reps), type: x.type }));
   s.pr = draft().mode === 'backfill' ? null : A.prFor(de.exerciseId, { weight: num(s.weight), reps: num(s.reps), type: s.type }, { excludeWorkoutId: draft().id, earlier });
   if (s.pr) toast(`${s.pr}! ${setLabel({ weight: num(s.weight), reps: num(s.reps) }, exById(de.exerciseId))}`, { pr: true });
+  if (s.pr) celebrate(exById(de.exerciseId));
   recompute(de);
   await saveDraft(true);
   render();

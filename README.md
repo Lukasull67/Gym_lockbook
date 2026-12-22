@@ -13,6 +13,10 @@ The interface is in German.
   workouts per week, latest records
 - **Muskeln (3D):** a figure you can turn. Muscles light up by sets in the last 7 days (full at 10+).
   Tap a muscle to see its sets, last training and exercises
+- **Ausführung (3D):** a figure performs the exercise with its equipment, the trained muscles light up, plus one
+  technique hint. For all 49 built-in exercises; own exercises are matched by name (e.g. "Bulgarian Split Squat")
+- **Scheiben (3D):** barbell exercises show which plates go on each side for the next set. Bar weight per exercise
+- **Records:** a golden dumbbell appears for a moment when you set a new record
 - **Plan mode (optional):** plan a workout for today or a later day, starting from a split day, a past workout
   or an empty plan. Choose exercises, sets and target weight/reps, then start it with one tap from the home screen.
 - **Set recommendations:** targets for every set, adjusted live after each finished set (see below)
@@ -71,7 +75,12 @@ Code: `js/cloud.js`.
 
 ## 3D figure
 
-- `js/body3d.js`: small WebGL2 renderer without a library. It only draws while something moves, to save battery.
+- `js/3d/stage.js`: small WebGL2 renderer without a library. It only draws while something moves, to save battery.
+- `js/3d/skeleton.js`: 13 bones per body half, skin weights, and the maths that turns a pose into bone moves.
+- `js/3d/moves.js`: start and end pose, equipment, viewing angle and hint per exercise. Add new exercises here.
+- `js/3d/gear.js`: bars, plates, dumbbells, benches, cables.
+- `js/body3d.js` (muscle figure), `js/figure.js` (exercise figure), `js/iron.js` (barbell, record animation).
+- `js/plates.js`: plate calculation. `js/views/demo.js`: the sheets for exercise and plates.
 - `js/views/muscles.js`: the tab with figure, details and list. The list works without WebGL2 as well.
 - `models/body.bin` (~430 KB): half a body, mirrored by the app. Cached with the app, so it works offline.
 - `tools/build-body.mjs`: rebuilds the model from the original files and documents the file format.
