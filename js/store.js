@@ -2,7 +2,7 @@
 // All data is loaded once at startup; analytics work on these arrays.
 
 import * as db from './db.js';
-import { uid } from './util.js';
+import { uid, dayKey } from './util.js';
 import { LIBRARY, TEMPLATES, SEED } from './data.js';
 
 export const SCHEMA_VERSION = 2;
@@ -173,13 +173,18 @@ export async function deletePlan(id) {
 }
 
 // ---------- bodyweight ----------
-export async function addBodyweight(kg) {
-  const today = new Date().toISOString().slice(0, 10);
-  const existing = S.bodyweight.find((b) => b.date.slice(0, 10) === today);
-  const entry = existing ? { ...existing, kg } : { id: uid(), date: new Date().toISOString(), kg };
+/** One value per day; day = 'YYYY-MM-DD', a second value replaces the first. */
+export async function addBodyweight(kg, day = dayKey(new Date())) {
+  const existing = S.bodyweight.find((b) => dayKey(b.date) === day);
+  const date = day === dayKey(new Date()) ? new Date() : new Date(`${day}T08:00`);
+  const entry = existing ? { ...existing, kg } : { id: uid(), date: date.toISOString(), kg };
   S.bodyweight = S.bodyweight.filter((b) => b.id !== entry.id).concat(entry);
   sortAll();
   await db.put('bodyweight', entry);
+}
+export async function deleteBodyweight(id) {
+  S.bodyweight = S.bodyweight.filter((b) => b.id !== id);
+  await db.del('bodyweight', id);
 }
 
 // ---------- backup ----------

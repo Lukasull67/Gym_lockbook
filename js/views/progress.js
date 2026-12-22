@@ -6,9 +6,13 @@ import { esc, icon, fmt, fmtKg, fmtInt, relDay, fmtDate, fmtDateLong, fmtMonth, 
 import { lineChart, sparkline, confirmSheet, toast } from '../ui.js';
 import { ACT, INPUT, route, render, go, ui, setLabel, exMeta, editExerciseSheet, rirTag } from '../core.js';
 import { baseline } from '../recommend.js';
+import { inSuperset } from '../training.js';
 import { workoutListItem, editWorkout } from './workout.js';
 import { musclesTab } from './muscles.js';
 import { hasDemo } from './demo.js';
+import { isLight } from '../deload.js';
+import './recap.js';
+import './bodyweight.js';
 
 // ======================= PROGRESS =======================
 function trainedExercises() {
@@ -57,6 +61,8 @@ function overviewTab() {
         <div class="bar ${i === weeks.length - 1 ? 'on' : ''}" style="height:${(w.count / maxW) * 80}%"></div>
         <span class="bl">${i % 3 === 2 || i === weeks.length - 1 ? fmtDate(w.start, { day: 'numeric', month: 'numeric' }) : ''}</span></div>`).join('')}
     </div></div>
+    <div class="list mt12"><a class="li" href="#/bodyweight"><span class="icon-btn filled">${icon('scale', 20, 'accent')}</span>
+      <div class="grow"><div class="li-title">Körpergewicht</div><div class="li-sub">${S.bodyweight.length ? 'Kurve und Kraft im Verhältnis' : 'Noch nicht eingetragen'}</div></div>${icon('chevR', 18, 'chev')}</a></div>
     <div class="section-title">Neueste Rekorde</div>
     ${prs.length ? `<div class="list">${prs.map((p) => {
       const ex = exById(p.exerciseId);
@@ -97,7 +103,7 @@ function viewExercise(id) {
       <button class="icon-btn filled" data-act="ex-edit" data-id="${ex.id}" aria-label="Bearbeiten">${icon('edit', 20)}</button></header>
     ${hasDemo(ex) ? `<button class="btn block mb16" data-act="demo" data-id="${ex.id}">${icon('figure', 20)} Ausführung ansehen</button>` : ''}
     <div class="seg mb16">${A.metricsFor(ex).map((k) => `<button class="${k === metric ? 'on' : ''}" data-act="metric" data-id="${id}" data-v="${k}">${A.METRICS[k].label}</button>`).join('')}</div>
-    <div class="card">${lineChart(pts, { unit: m.unit })}</div>
+    <div class="card">${lineChart(pts, { unit: m.unit, digits: m.digits })}${metric === 'rel' ? '<p class="small muted" style="margin:var(--sp-2) 0 0">Geschätzte Maximalkraft geteilt durch dein Körpergewicht.</p>' : ''}</div>
     ${insightCard(ex)}
     <div class="section-title">Rekorde</div>
     <div class="grid2">
@@ -136,7 +142,7 @@ function insightCard(ex) {
         ${row('Wdh.-Bereich', `${m.cfg.min}–${m.cfg.max}${m.cfg.inferred ? ' (aus Verlauf)' : ''}`)}
         ${row('Datenbasis', `${m.sessions.length} ${m.sessions.length === 1 ? 'Einheit' : 'Einheiten'} · ${m.confidence}`)}
         ${m.plateau ? row('Status', '<span class="gold">Plateau</span>') : m.onBreak ? row('Status', `${m.daysOff} Tage Pause`) : ''}
-      </div>` : ''}
+      </div>${m.plateau && !isLight() ? `<button class="btn block mt8" data-act="deload-open">${icon('leaf', 18)} Leichte Woche</button>` : ''}` : ''}
     </div>`;
 }
 
@@ -164,7 +170,7 @@ function viewWorkoutDetail(id) {
   const blocks = [];
   sets.forEach((s) => {
     const b = blocks[blocks.length - 1];
-    if (b && b.exerciseId === s.exerciseId) b.sets.push(s); else blocks.push({ exerciseId: s.exerciseId, sets: [s] });
+    if (b && b.exerciseId === s.exerciseId) b.sets.push(s); else blocks.push({ exerciseId: s.exerciseId, ss: s.ss, sets: [s] });
   });
   return `<a class="back" href="#/history">${icon('chevL', 20)} Verlauf</a>
     <header class="page-head"><div><p class="eyebrow">${fmtDateLong(w.date)}</p><h1>${esc(w.dayName || 'Training')}</h1></div></header>
@@ -173,12 +179,15 @@ function viewWorkoutDetail(id) {
       <span class="chip">${sum.exercises} Übungen</span><span class="chip">${sum.sets} Sätze</span>
       <span class="chip">${fmtInt(sum.volume)} kg</span>
       ${prEx.size ? `<span class="chip" style="color:var(--gold)">${prEx.size} Rekord${prEx.size > 1 ? 'e' : ''}</span>` : ''}
+      ${w.deload ? `<span class="chip">${icon('leaf', 14, '')} Leichte Woche</span>` : ''}
     </div>
+    ${sum.sets ? `<button class="btn block mb16" data-act="recap" data-id="${id}">${icon('figure', 18)} Rückblick ansehen</button>` : ''}
     ${w.note ? `<div class="card tight muted mb16">${icon('note', 16)} ${esc(w.note)}</div>` : ''}
-    <div class="list">${blocks.map((b) => {
+    <div class="list">${blocks.map((b, i) => {
       const ex = exById(b.exerciseId);
       return `<a class="li" href="#/progress/${b.exerciseId}" style="display:block">
         <div class="row between"><div class="li-title">${esc(ex?.name || 'Gelöschte Übung')}</div>${prEx.has(b.exerciseId) ? icon('trophy', 18, 'gold') : ''}</div>
+        ${inSuperset(blocks, i) ? `<div class="item-ss">${icon('link', 14)} Supersatz</div>` : ''}
         <div class="set-line">${b.sets.map((s) => `<span class="set-pill ${s.type === 'warmup' ? 'warmup' : ''}">${s.type === 'warmup' ? 'W ' : s.type === 'drop' ? 'D ' : ''}${setLabel(s, ex)}${rirTag(s)}</span>`).join('')}</div>
       </a>`;
     }).join('')}</div>

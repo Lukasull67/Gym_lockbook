@@ -17,6 +17,14 @@ The interface is in German.
   technique hint. For all 49 built-in exercises; own exercises are matched by name (e.g. "Bulgarian Split Squat")
 - **Scheiben (3D):** barbell exercises show which plates go on each side for the next set. Bar weight per exercise
 - **Records:** a golden dumbbell appears for a moment when you set a new record
+- **Aufwärmsätze:** one tap adds warm-up sets calculated from today's working weight (50 % × 8, 75 % × 4; barbell from
+  100 kg: 40 / 60 / 80 %). Offered on the first exercise per muscle, in the menu for all others
+- **Supersätze:** join neighbouring exercises in the workout, plan or split. The app shows whose turn it is after each set
+- **Leichte Woche:** 7 days with about 10 % less weight and half the sets. Suggested when two or more exercises stall.
+  These workouts don't lower your strength level
+- **Rückblick:** after each workout a figure with the trained muscles, records and a comparison with last time,
+  plus a picture to share
+- **Körpergewicht:** curve, 7-day average, and strength relative to bodyweight (also as a chart per exercise)
 - **Plan mode (optional):** plan a workout for today or a later day, starting from a split day, a past workout
   or an empty plan. Choose exercises, sets and target weight/reps, then start it with one tap from the home screen.
 - **Set recommendations:** targets for every set, adjusted live after each finished set (see below)
@@ -49,6 +57,8 @@ The interface is in German.
 - **Rep range:** set per exercise, along with the weight step. Otherwise it's inferred from your history if you clearly
   train outside 6–10 (e.g. ~14 reps → 12–16), and it's 6–10 if not.
 - **Plateau:** no new best in 4 sessions brings a hint to deload or change the rep range.
+- **Light week:** weight about −10 %, same reps (bodyweight: 70 % of the reps), half the sets, no adjustment after sets.
+  Afterwards the plateau count starts again.
 - **After each set:** the set is compared with its target, and the remaining sets are rescaled. The optional reserve
   tap (0 / 1 / 2 / 3+) makes this much more precise: 90×10 with 3+ left means you're strong today.
 - **Insights:** each exercise's progress page shows next time's targets, strength level, trend, rep range and
@@ -80,7 +90,7 @@ Code: `js/cloud.js`.
 - `js/3d/moves.js`: start and end pose, equipment, viewing angle and hint per exercise. Add new exercises here.
 - `js/3d/gear.js`: bars, plates, dumbbells, benches, cables.
 - `js/body3d.js` (muscle figure), `js/figure.js` (exercise figure), `js/iron.js` (barbell, record animation).
-- `js/plates.js`: plate calculation. `js/views/demo.js`: the sheets for exercise and plates.
+- `js/plates.js`: plate calculation. `js/training.js`: warm-ups and supersets. `js/deload.js`: light week. `js/views/demo.js`: the sheets for exercise and plates.
 - `js/views/muscles.js`: the tab with figure, details and list. The list works without WebGL2 as well.
 - `models/body.bin` (~430 KB): half a body, mirrored by the app. Cached with the app, so it works offline.
 - `tools/build-body.mjs`: rebuilds the model from the original files and documents the file format.
@@ -95,13 +105,14 @@ All data is stored in the browser's IndexedDB on the device (`js/db.js`, `js/sto
 | Store | Contents |
 |---|---|
 | `exercises` | `id, name, muscles[], equipment, perSide, increment, repMin, repMax, archived` |
-| `splits` | `id, name, days[] → { id, name, items[] → { exerciseId, targetSets } }` |
-| `workouts` | `id, date, splitId, dayId, dayName, durationMin, note` |
-| `sets` | `id, workoutId, exerciseId, order, weight, reps, type (normal / warmup / drop), rir (optional)` |
-| `plans` | `id, date, name, splitId, dayId, exercises[] → { exerciseId, sets[] → { type, weight, reps } }` |
+| `splits` | `id, name, days[] → { id, name, items[] → { exerciseId, targetSets, ss (optional) } }` |
+| `workouts` | `id, date, splitId, dayId, dayName, durationMin, note, deload (optional)` |
+| `sets` | `id, workoutId, exerciseId, order, weight, reps, type (normal / warmup / drop), rir, ss (both optional)` |
+| `plans` | `id, date, name, splitId, dayId, light, exercises[] → { exerciseId, ss, sets[] → { type, weight, reps } }` |
 | `bodyweight` | `id, date, kg` |
 | `meta` | active split, running workout, backup connection (`cloud`, never exported), … |
 
+- Neighbouring exercises with the same `ss` id form a superset.
 - Sets point to **exercises**, not to split days, so you can switch splits without losing progress.
 - Derived values (e1RM by Epley, volume, records, sets per muscle) are **never stored**. They're computed
   from the raw sets in `js/analytics.js`.

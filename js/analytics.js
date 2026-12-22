@@ -11,7 +11,7 @@ export const e1rm = (w, r) => (!w || !r ? null : r === 1 ? w : w * (1 + r / 30))
 export const isWorking = (s) => s.type !== 'warmup';
 
 /** All sessions of an exercise, newest first: [{ workout, date, sets }] */
-export function sessionsFor(exId, { excludeWorkoutId } = {}) {
+export function sessionsFor(exId, { excludeWorkoutId, before } = {}) {
   const byW = new Map();
   for (const s of S.sets) {
     if (s.exerciseId !== exId || s.workoutId === excludeWorkoutId) continue;
@@ -21,13 +21,18 @@ export function sessionsFor(exId, { excludeWorkoutId } = {}) {
   const out = [];
   for (const [wid, sets] of byW) {
     const w = workoutById(wid);
-    if (!w) continue;
+    if (!w || (before && w.date >= before)) continue;
     out.push({ workout: w, date: w.date, sets: sets.sort((a, b) => a.order - b.order) });
   }
   return out.sort((a, b) => b.date.localeCompare(a.date));
 }
 
 export const lastSession = (exId, excludeWorkoutId) => sessionsFor(exId, { excludeWorkoutId })[0] || null;
+/** Last session outside a light week: the model for sets and targets. */
+export const lastFullSession = (exId, excludeWorkoutId) => {
+  const all = sessionsFor(exId, { excludeWorkoutId });
+  return all.find((s) => !s.workout.deload) || all[0] || null;
+};
 
 /** Summary of one session's sets for an exercise. */
 export function sessionStats(sets, ex) {
@@ -50,27 +55,44 @@ export function sessionStats(sets, ex) {
 export const METRICS = {
   weight: { label: 'Gewicht', unit: 'kg', get: (st) => st.topWeight },
   e1rm: { label: 'e1RM', unit: 'kg', get: (st) => st.bestE1rm },
+  rel: { label: 'Relativ', unit: '×', digits: 2, get: () => null },   // needs the bodyweight of that day, see relStrength
   volume: { label: 'Volumen', unit: 'kg', get: (st) => st.volume },
   reps: { label: 'Wdh.', unit: '', get: (st) => st.maxReps },
 };
 
 export const defaultMetric = (ex) => (isBodyweight(ex) ? 'reps' : 'weight');
-export const metricsFor = (ex) => (isBodyweight(ex) ? ['reps', 'weight', 'volume'] : ['weight', 'e1rm', 'volume', 'reps']);
+export const metricsFor = (ex) => [...(isBodyweight(ex) ? ['reps', 'weight', 'volume'] : ['weight', 'e1rm', 'volume', 'reps']), ...(hasRel(ex) ? ['rel'] : [])];
+
+// ---------- strength relative to bodyweight ----------
+/** Bodyweight closest in time to a date, or null. */
+export function bodyweightAt(date) {
+  const t = +new Date(date);
+  return S.bodyweight.reduce((b, x) => (!b || Math.abs(new Date(x.date) - t) < Math.abs(new Date(b.date) - t) ? x : b), null)?.kg ?? null;
+}
+/** Dumbbell weights are per hand and would not be comparable. */
+export const hasRel = (ex) => S.bodyweight.length > 0 && !ex.perSide;
+/** Estimated one-rep max ÷ bodyweight; for bodyweight exercises the body counts as weight. */
+export function relStrength(ex, sets, date) {
+  const kg = bodyweightAt(date);
+  if (!kg) return null;
+  const best = Math.max(0, ...sets.filter(isWorking).map((s) => e1rm(isBodyweight(ex) ? kg + (s.weight || 0) : s.weight, s.reps) || 0));
+  return best ? best / kg : null;
+}
 
 /** Time series for charts (oldest first). */
 export function series(exId, metric) {
   const ex = exById(exId);
   return sessionsFor(exId)
-    .map((s) => ({ date: s.date, y: METRICS[metric].get(sessionStats(s.sets, ex)) }))
+    .map((s) => ({ date: s.date, y: metric === 'rel' ? relStrength(ex, s.sets, s.date) : METRICS[metric].get(sessionStats(s.sets, ex)) }))
     .filter((p) => p.y != null && (metric !== 'weight' || p.y > 0 || !isBodyweight(ex)))
     .reverse();
 }
 
 /** All-time records for an exercise. */
-export function records(exId, { excludeWorkoutId } = {}) {
+export function records(exId, { excludeWorkoutId, before } = {}) {
   const ex = exById(exId);
   const r = { maxWeight: null, bestE1rm: null, maxReps: null, maxVolume: null, repsAtWeight: new Map() };
-  for (const sess of sessionsFor(exId, { excludeWorkoutId })) {
+  for (const sess of sessionsFor(exId, { excludeWorkoutId, before })) {
     const st = sessionStats(sess.sets, ex);
     if (st.volume && (!r.maxVolume || st.volume > r.maxVolume.value)) r.maxVolume = { value: st.volume, date: sess.date };
     for (const s of sess.sets.filter(isWorking)) {
@@ -89,10 +111,10 @@ export function records(exId, { excludeWorkoutId } = {}) {
  * Is this set a personal record compared to history plus earlier sets in the
  * current workout? Returns a short label or null.
  */
-export function prFor(exId, set, { excludeWorkoutId, earlier = [] } = {}) {
+export function prFor(exId, set, { excludeWorkoutId, before, earlier = [] } = {}) {
   if (!set.reps || set.type === 'warmup') return null;
   const ex = exById(exId);
-  const rec = records(exId, { excludeWorkoutId });
+  const rec = records(exId, { excludeWorkoutId, before });
   const hasHistory = rec.maxReps || rec.maxWeight;
   if (!hasHistory) return null; // first time: nothing to beat yet
   for (const s of earlier.filter((x) => x.reps && x.type !== 'warmup')) {
@@ -191,6 +213,27 @@ export function workoutSummary(w) {
     sets: sets.length,
     volume: sets.reduce((a, s) => a + (s.weight || 0) * (s.reps || 0), 0),
   };
+}
+
+/** Everything the review of a workout shows. */
+export function recap(w) {
+  const sets = S.sets.filter((s) => s.workoutId === w.id).sort((a, b) => a.order - b.order), byEx = new Map(), muscles = {};
+  for (const s of sets.filter(isWorking)) {
+    const ex = exById(s.exerciseId);
+    if (!ex) continue;
+    if (!byEx.has(ex)) byEx.set(ex, []);
+    byEx.get(ex).push(s);
+    ex.muscles.forEach((m, i) => { muscles[m] = (muscles[m] || 0) + (i ? 0.5 : 1); });
+  }
+  const exercises = [...byEx].map(([ex, list]) => {
+    const before = sessionsFor(ex.id, { before: w.date }).find((s) => !s.workout.deload);
+    const now = sessionStats(list, ex).bestSet, then = before ? sessionStats(before.sets, ex).bestSet : null;
+    // the best label an exercise earned, judged like during the workout
+    const prs = list.map((s, i) => prFor(ex.id, s, { before: w.date, earlier: list.slice(0, i) })), at = prs.findLastIndex(Boolean);
+    return { ex, now, then, pr: at < 0 ? null : { label: prs[at], set: list[at] } };
+  });
+  const prev = w.deload ? null : [...S.workouts].reverse().find((x) => x.date < w.date && !x.deload && (w.dayId ? x.dayId === w.dayId : x.dayName === w.dayName));
+  return { ...workoutSummary(w), w, exercises, muscles, prev, before: prev ? workoutSummary(prev) : null };
 }
 
 /** Rotation: the day after the last trained day of this split. */

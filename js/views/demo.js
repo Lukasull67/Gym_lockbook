@@ -17,22 +17,24 @@ const trophy = once(() => import('../iron.js').then((m) => m.createTrophy()));
 
 export const hasDemo = (ex) => !!moveFor(ex);
 
-/** Puts a 3D canvas into the open sheet; the note stays when it cannot be shown. */
-async function mount(make, then) {
+/** Puts a 3D canvas into the open sheet and returns it; the note stays when it cannot be shown (→ null). */
+export async function mount(make, then) {
   const ctx = sheet(), note = ctx.root.querySelector('.stage-note');
   try {
     if (!has3d()) throw new Error('WebGL2 fehlt');
     const it = await make();
-    if (sheet() !== ctx) return;                               // closed while loading
+    if (sheet() !== ctx) return null;                          // closed while loading
     then(it);                                                  // first: a failure keeps the note
     ctx.root.querySelector('.stage').prepend(it.canvas);
     note.classList.add('hidden');
     it.wake();
+    return it;
   } catch (err) {
     console.warn('3D', err);
     ctx.root.querySelector('.stage')?.classList.add('off');
     ctx.root.querySelector('.demo-play')?.classList.add('hidden');
     if (note) note.textContent = 'Die 3D-Ansicht ist gerade nicht verfügbar.';
+    return null;
   }
 }
 

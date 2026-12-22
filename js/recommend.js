@@ -19,6 +19,8 @@
 //      clearly train outside 6–10 (Seitheben ~14 → 12–16, Ham Curl ~4 → 3–7), otherwise 6–10.
 //   7. Plateau       = no new best in the last 4 sessions → hint for a lighter week
 //      or a different rep range.
+//   8. Leichte Woche = weight −10 %, reps stay (`light`). Workouts of a light week are left out of the
+//      strength model; plateaus are counted anew after it.
 //
 // During a workout (`adjustNext`): the finished set's capacity is compared with its
 // target. The remaining sets are rescaled by that "form today" factor.
@@ -30,6 +32,7 @@
 import { exById, isBodyweight } from './store.js';
 import { sessionsFor, isWorking } from './analytics.js';
 import { fmt, fmtKg, daysBetween } from './util.js';
+import { isLight, lightCount } from './deload.js';
 
 export const DEFAULT_STEP = {
   Kurzhantel: 2, Langhantel: 2.5, Maschine: 2.5, Kabel: 2.5, 'Körpergewicht': 2.5, Sonstiges: 2.5,
@@ -57,8 +60,19 @@ function recentSessions(exId, excludeWorkoutId) {
   const since = Date.now() - HISTORY_DAYS * 86400000;
   return sessionsFor(exId, { excludeWorkoutId })
     .map((s) => ({ ...s, work: s.sets.filter((x) => isWorking(x) && x.reps) }))
-    .filter((s) => s.work.length && new Date(s.date) >= since);
+    .filter((s) => s.work.length && !s.workout.deload && new Date(s.date) >= since);
 }
+/** Days since the exercise was last trained; light weeks count as training. */
+const daysOffOf = (exId, excludeWorkoutId) => daysBetween(sessionsFor(exId, { excludeWorkoutId })[0].date, new Date());
+const lastLight = (exId) => sessionsFor(exId).find((s) => s.workout.deload)?.date || '';
+
+/** Target of a light week. */
+export function lighten(ex, { w, r }) {
+  const step = config(ex).step, kg = w > 0 ? Math.max(step, clean(Math.round((w * 0.9) / step) * step)) : w;
+  return { w: kg, r: isBodyweight(ex) ? Math.max(1, Math.round(r * 0.7)) : r };
+}
+const LIGHT_NOTE = 'Leichte Woche: weniger Gewicht, halb so viele Sätze. Hör auf, solange es sich leicht anfühlt';
+const asLight = (ex, bl) => bl && { ...bl, targets: bl.targets.map((t) => lighten(ex, t)), reason: LIGHT_NOTE };
 
 /** Rep range and weight step. Inferred from history for high-rep exercises. */
 export function config(ex, sessions = null) {
@@ -87,14 +101,15 @@ export function model(exId, { excludeWorkoutId } = {}) {
   const w3 = [3, 2, 1].slice(0, Math.min(3, caps.length));
   const wavg = w3.reduce((a, w, i) => a + w * caps[i], 0) / w3.reduce((a, b) => a + b, 0);
   const strength = Math.max(caps[0], wavg);
-  const daysOff = daysBetween(sessions[0].date, new Date());
+  const daysOff = daysOffOf(exId, excludeWorkoutId);
   const onBreak = daysOff > BREAK_DAYS;
   const breakFactor = daysOff > DETRAIN_DAYS ? 1 - Math.min(0.08, 0.004 * (daysOff - DETRAIN_DAYS)) : 1;
 
   // plateau: no new best (+1 %) in the last 4 sessions
   const chrono = [...caps].reverse();
   let plateau = false;
-  if (chrono.length >= 5) {
+  const light = lastLight(exId);
+  if (chrono.length >= 5 && sessions[3].date > light) {   // a light week starts the count again
     const before = Math.max(...chrono.slice(0, -4));
     plateau = Math.max(...chrono.slice(-4)) <= before * 1.01;
   }
@@ -130,9 +145,13 @@ export function model(exId, { excludeWorkoutId } = {}) {
  * Targets for the working sets of an exercise.
  * Returns { targets: [{w, r}], reason, range: {lo, hi}, model } or null without history.
  */
-export function baseline(exId, { count, excludeWorkoutId } = {}) {
+export function baseline(exId, { count, excludeWorkoutId, light = isLight() } = {}) {
   const ex = exById(exId);
   if (!ex) return null;
+  if (light) {
+    const n = count ?? lightCount(recentSessions(exId, excludeWorkoutId)[0]?.work.length || 0);
+    return asLight(ex, baseline(exId, { count: n, excludeWorkoutId, light: false }));
+  }
   if (isBodyweight(ex)) return bodyweightBaseline(ex, { count, excludeWorkoutId });
   const m = model(exId, { excludeWorkoutId });
   if (!m) return null;
@@ -168,7 +187,7 @@ export function baseline(exId, { count, excludeWorkoutId } = {}) {
       ? `−${fmtKg(down)} kg, damit du in deinem Bereich ${min}–${max} bleibst: realistisch ${rangeTxt} Wdh.`
       : `Realistisch ${rangeTxt} Wdh. bei ${fmtKg(w)} kg`];
   if (m.onBreak) parts.push(m.daysOff > DETRAIN_DAYS ? `${m.daysOff} Tage Pause – etwas leichter einsteigen` : `${m.daysOff} Tage Pause – Niveau halten`);
-  else if (m.plateau) parts.push('seit 4 Einheiten kein neuer Bestwert – probier eine leichtere Woche (−10 %) oder einen anderen Wdh.-Bereich');
+  else if (m.plateau) parts.push('seit 4 Einheiten kein neuer Bestwert – probier eine leichte Woche oder einen anderen Wdh.-Bereich');
   else if (m.trend != null) parts.push(`dein Trend ${m.trend >= 0 ? '+' : ''}${fmt(m.trend * 100, 1)} % pro Einheit`);
   if (x < min - 0.5 && k === 0) parts.push(`unter deinem Bereich ${min}–${max}`);
   if (inferred) parts.push(`Bereich ${min}–${max} aus deinem Verlauf`);
@@ -182,7 +201,7 @@ function bodyweightBaseline(ex, { count, excludeWorkoutId }) {
   const { min, max, step } = config(ex, sessions);
   const work = sessions[0].work;
   const add = Math.max(0, ...work.map((s) => s.weight || 0));
-  const daysOff = daysBetween(sessions[0].date, new Date());
+  const daysOff = daysOffOf(ex.id, excludeWorkoutId);
   // reps to failure on the first set; with RIR logged this is more than the reps done
   const rtf = work[0].reps + (work[0].rir ?? ASSUMED_RIR);
   let w = add || null, r1, reason;

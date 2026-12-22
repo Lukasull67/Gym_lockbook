@@ -2,16 +2,19 @@
 
 import {
   S, exById, activeSplit, splitById, saveSplit, deleteSplit, setActiveSplit, splitFromTemplate,
-  newDay, newItem, addBodyweight, exportData, importData, resetAll, setMeta, isBodyweight,
+  newDay, newItem, exportData, importData, resetAll, setMeta, isBodyweight,
 } from '../store.js';
 import * as A from '../analytics.js';
 import * as C from '../cloud.js';
 import { TEMPLATES, MUSCLES } from '../data.js';
-import { esc, icon, num, fmtKg, fmt, relDay, dayKey, uid } from '../util.js';
-import { openSheet, updateSheet, closeSheet, confirmSheet, toast, sheet } from '../ui.js';
+import { esc, icon, fmtKg, relDay, dayKey } from '../util.js';
+import { openSheet, updateSheet, closeSheet, confirmSheet, toast, sheet, shareOrDownload } from '../ui.js';
+import { link, unlink, linkedNext, inSuperset } from '../training.js';
+import { deloadStatus } from './deload.js';
+import { isLight } from '../deload.js';
 import { ACT, INPUT, CHANGE, route, render, go, ui, exMeta, pickExercise, editExerciseSheet } from '../core.js';
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.9.0';
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
 // ======================= SETTINGS =======================
@@ -41,8 +44,10 @@ function viewSettings() {
     <div class="list">
       <a class="li" href="#/exercises"><span class="icon-btn filled">${icon('dumbbell', 20, 'accent')}</span>
         <div class="grow"><div class="li-title">Übungen</div><div class="li-sub">${active} in deiner Bibliothek</div></div>${icon('chevR', 18, 'chev')}</a>
-      <button class="li" data-act="bw-open"><span class="icon-btn filled">${icon('scale', 20, 'accent')}</span>
-        <div class="grow"><div class="li-title">Körpergewicht</div><div class="li-sub">${bw ? `${fmtKg(bw.kg)} kg · ${relDay(bw.date)}` : 'Noch nicht eingetragen'}</div></div>${icon('chevR', 18, 'chev')}</button>
+      <button class="li" data-act="deload-open"><span class="icon-btn filled">${icon('leaf', 20, 'accent')}</span>
+        <div class="grow"><div class="li-title">Leichte Woche ${isLight() ? '<span class="badge" style="margin-left:var(--sp-2)">Aktiv</span>' : ''}</div><div class="li-sub wrap">${esc(deloadStatus())}</div></div>${icon('chevR', 18, 'chev')}</button>
+      <a class="li" href="#/bodyweight"><span class="icon-btn filled">${icon('scale', 20, 'accent')}</span>
+        <div class="grow"><div class="li-title">Körpergewicht</div><div class="li-sub">${bw ? `${fmtKg(bw.kg)} kg · ${relDay(bw.date)}` : 'Noch nicht eingetragen'}</div></div>${icon('chevR', 18, 'chev')}</a>
       <div class="li"><span class="icon-btn filled">${icon('bolt', 20, 'accent')}</span>
         <div class="grow"><div class="li-title">Reserve abfragen</div><div class="li-sub wrap">Nach jedem Satz tippen, wie viele Wdh. noch gegangen wären. Das macht Empfehlungen genauer.</div></div>
         <button class="toggle ${S.meta.askRir !== false ? 'on' : ''}" data-act="toggle-rir" aria-label="Reserve abfragen"></button></div>
@@ -121,7 +126,7 @@ function viewSplitEdit(id) {
       ${d.items.map((it, ii) => {
         const ex = exById(it.exerciseId);
         return `<div class="item-row">
-          <div class="grow item-name">${esc(ex?.name || '?')}</div>
+          <div class="grow item-name">${esc(ex?.name || '?')}${inSuperset(d.items, ii) ? `<div class="item-ss">${icon('link', 14)} Supersatz</div>` : ''}</div>
           <div class="stepper"><button data-act="item-sets" data-split="${sp.id}" data-day="${d.id}" data-i="${ii}" data-dir="-1" aria-label="Weniger Sätze">${icon('minus', 16)}</button>
             <span>${it.targetSets}×</span>
             <button data-act="item-sets" data-split="${sp.id}" data-day="${d.id}" data-i="${ii}" data-dir="1" aria-label="Mehr Sätze">${icon('plus', 16)}</button></div>
@@ -129,7 +134,8 @@ function viewSplitEdit(id) {
           <button class="icon-btn" data-act="item-remove" data-split="${sp.id}" data-day="${d.id}" data-i="${ii}" aria-label="Entfernen">${icon('x', 18)}</button>
         </div>`;
       }).join('')}
-      <button class="text-btn row" style="gap:var(--sp-2)" data-act="item-add" data-split="${sp.id}" data-day="${d.id}">${icon('plus', 18)} Übung hinzufügen</button>
+      <div class="row between"><button class="text-btn row" style="gap:var(--sp-2)" data-act="item-add" data-split="${sp.id}" data-day="${d.id}">${icon('plus', 18)} Übung</button>
+        ${d.items.length > 1 ? `<button class="text-btn row" style="gap:var(--sp-2)" data-act="ss-open" data-split="${sp.id}" data-day="${d.id}">${icon('link', 18)} Supersätze</button>` : ''}</div>
     </div>`).join('')}
     <button class="btn block" data-act="day-add" data-split="${sp.id}">${icon('plus', 18)} Tag hinzufügen</button>
     <p class="small faint mt8 center">Die Satzzahl ist nur ein Startwert – im Training übernimmt die App die Sätze vom letzten Mal.</p>
@@ -171,6 +177,20 @@ ACT['item-remove'] = async (d) => { const sp = spOf(d); dayOf(d).items.splice(+d
 ACT['item-add'] = (d) => pickExercise(`Zu „${dayOf(d).name}“ hinzufügen`, async (id) => {
   const sp = spOf(d); dayOf(d).items.push(newItem(id, 3)); await saveAnd(sp);
 });
+// supersets of a split day: every pair of neighbours can be joined
+function ssHtml(c) {
+  const { items } = dayOf(c), name = (i) => esc(exById(items[i].exerciseId)?.name || '?');
+  return `<h2>Supersätze</h2><p class="sub">Verbundene Übungen machst du im Wechsel, Pause ist erst danach. Es gehen Übungen, die direkt nacheinander stehen.</p>
+    <div class="list">${items.slice(0, -1).map((_, i) => `<div class="li"><div class="grow"><div class="li-title">${name(i)}</div><div class="li-sub">mit ${name(i + 1)}</div></div>
+      <button class="toggle ${linkedNext(items, i) ? 'on' : ''}" data-act="ss-toggle" data-i="${i}" aria-label="${name(i)} mit ${name(i + 1)} verbinden"></button></div>`).join('')}</div>
+    <button class="btn primary block mt16" data-act="sheet-close">Fertig</button>`;
+}
+ACT['ss-open'] = (d) => { const c = { split: d.split, day: d.day }; openSheet(ssHtml(c), c); };
+ACT['ss-toggle'] = async (d) => {
+  const c = sheet(), { items } = dayOf(c), i = +d.i;
+  if (linkedNext(items, i)) unlink(items, i); else link(items, i);
+  await saveAnd(spOf(c)); updateSheet(ssHtml(c));
+};
 ACT['split-delete'] = async (d) => {
   const sp = splitById(d.id);
   const ok = await confirmSheet({ title: `„${sp.name}“ löschen?`, text: 'Deine Trainings bleiben im Verlauf erhalten.', ok: 'Löschen', danger: true });
@@ -199,21 +219,6 @@ function viewExercises() {
 }
 INPUT['ex-q'] = (v) => { ui.exQuery = v; document.getElementById('ex-list').innerHTML = exerciseList(); };
 ACT['ex-new'] = () => editExerciseSheet(null);
-
-// ======================= BODYWEIGHT =======================
-ACT['bw-open'] = () => {
-  const last = S.bodyweight.slice(-6).reverse();
-  openSheet(`<h2>Körpergewicht</h2><p class="sub">Einmal pro Tag eintragen reicht.</p>
-    <div class="row"><input class="input grow" id="bw-in" inputmode="decimal" placeholder="${last[0] ? String(last[0].kg).replace('.', ',') : '80'}">
-      <button class="btn primary" data-act="bw-save">Speichern</button></div>
-    ${last.length ? `<div class="card mt16">${last.map((b) => `<div class="kv"><span class="muted">${relDay(b.date)}</span><span class="num">${fmtKg(b.kg)} kg</span></div>`).join('')}</div>` : ''}`);
-  setTimeout(() => document.getElementById('bw-in')?.focus(), 250);
-};
-ACT['bw-save'] = async () => {
-  const v = num(document.getElementById('bw-in').value);
-  if (v == null || v < 20 || v > 400) { toast('Gib ein gültiges Gewicht ein'); return; }
-  await addBodyweight(v); closeSheet(); toast('Körpergewicht gespeichert'); render();
-};
 
 // ======================= AUTOMATIC BACKUP =======================
 const REPO_NAME = 'gym-logbook-backup';
@@ -325,19 +330,6 @@ ACT['cloud-off'] = async () => {
 };
 
 // ======================= BACKUP =======================
-async function shareOrDownload(filename, text, mime) {
-  const blob = new Blob([text], { type: mime });
-  const file = new File([blob], filename, { type: mime });
-  if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: filename }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
-  }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = filename;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-  return true;
-}
-
 ACT['backup-export'] = async () => {
   const ok = await shareOrDownload(`gym-logbook-${dayKey(new Date())}.json`, JSON.stringify(exportData(), null, 1), 'application/json');
   if (ok) { await setMeta('lastBackupAt', new Date().toISOString()); toast('Backup erstellt'); render(); }

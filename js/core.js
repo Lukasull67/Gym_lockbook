@@ -7,6 +7,7 @@ import { MUSCLES, EQUIPMENT } from './data.js';
 import { DEFAULT_STEP, DEFAULT_MIN, DEFAULT_MAX } from './recommend.js';
 import { saveExercise, newExercise, exByName, exerciseHasSets, deleteExercise, saveSplit } from './store.js';
 import { toast } from './ui.js';
+import { linkedNext, inSuperset } from './training.js';
 
 export const ACT = {};     // click handlers:  data-act="name"
 export const INPUT = {};   // input handlers:  data-input="name"
@@ -65,7 +66,7 @@ function renderTabbar(hash) {
   const custom = bars[hash]?.();
   bar.setAttribute('aria-label', custom ? 'Trainingssteuerung' : 'Navigation');
   if (custom) { bar.innerHTML = custom; return; }
-  const section = hash.startsWith('#/split') || hash.startsWith('#/exercises') ? '#/settings'
+  const section = hash.startsWith('#/split') || hash.startsWith('#/exercises') || hash.startsWith('#/bodyweight') ? '#/settings'
     : hash.startsWith('#/plan') ? '#/home' : hash.replace(/^(#\/[a-z]+).*/, '$1');
   bar.innerHTML = `<div class="tabbar-inner">${TABS.map(([h, ic, label]) => `
     <a class="tab ${section === h ? 'on' : ''}" href="${h}" aria-label="${label}">
@@ -110,6 +111,15 @@ export const rirTag = (s) => (s?.rir != null ? ` · R${s.rir >= 3 ? '3+' : s.rir
 
 export const exMeta = (ex) =>
   [ex.muscles?.slice(0, 2).join(', '), ex.equipment, ex.perSide ? 'kg pro Hantel' : ''].filter(Boolean).join(' · ');
+
+/** Menu rows that join an exercise with its neighbour or take it out again. `act` handles data-dir 1 / -1 / 0. */
+export function supersetRows(list, i, act) {
+  const row = (dir, text) => `<button class="li" data-act="${act}" data-ex="${list[i].key}" data-dir="${dir}">${icon('link', 20, 'faint')}<div class="grow li-title">${text}</div></button>`;
+  const name = (k) => esc(exById(list[k].exerciseId)?.name || '');
+  const next = i + 1 < list.length && !linkedNext(list, i), prev = !next && i > 0 && !linkedNext(list, i - 1);
+  return (next ? row(1, `Supersatz mit ${name(i + 1)}`) : prev ? row(-1, `Supersatz mit ${name(i - 1)}`) : '')
+    + (inSuperset(list, i) ? row(0, 'Supersatz lösen') : '');
+}
 
 // ---------- exercise picker ----------
 function pickerList(q) {

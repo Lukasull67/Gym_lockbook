@@ -87,7 +87,7 @@ export function createStage({ draw, tick, onTap, model, skin, yaw = 0, pitch = 0
   if (!gl) throw new Error('WebGL2 fehlt');
 
   const view = { yaw, pitch, home: pitch, goal: null, speed: 0, center: [0, 86, 0.5], fit: 178, wide: 0 };
-  let body, thing, meshes, dragging = false, frame = 0, last = 0;
+  let body, thing, meshes, dragging = false, frame = 0, last = 0, still = null;   // still: [w, h] while a snapshot is drawn
 
   function program(vert, attribs) {
     const p = gl.createProgram();
@@ -126,7 +126,7 @@ export function createStage({ draw, tick, onTap, model, skin, yaw = 0, pitch = 0
     return [c, b * s, -a * s, 0, a, b, s, -b * c, a * c];
   };
   const camera = () => {
-    const aspect = canvas.clientWidth / (canvas.clientHeight || 1), f = (2 * EYE) / Math.max(view.fit, view.wide / aspect);
+    const aspect = still ? still[0] / still[1] : canvas.clientWidth / (canvas.clientHeight || 1), f = (2 * EYE) / Math.max(view.fit, view.wide / aspect);
     return [f / aspect, f, EYE, 0];
   };
   const useProgram = (prog) => {
@@ -156,6 +156,20 @@ export function createStage({ draw, tick, onTap, model, skin, yaw = 0, pitch = 0
     },
   };
 
+  function picture(w, h) {
+    gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    draw(tools);
+  }
+  /** The scene as a new 2D canvas, also while the stage is not on the page. */
+  function snapshot(w, h) {
+    const out = document.createElement('canvas'); out.width = w; out.height = h;
+    still = [w, h]; canvas.width = w; canvas.height = h;
+    picture(w, h);
+    out.getContext('2d').drawImage(canvas, 0, 0);              // same task: the drawing buffer is still filled
+    still = null; wake();
+    return out;
+  }
+
   function paint(now) {
     frame = 0;
     if (!canvas.isConnected || !canvas.clientWidth || document.hidden || gl.isContextLost()) { last = 0; return; }
@@ -169,8 +183,7 @@ export function createStage({ draw, tick, onTap, model, skin, yaw = 0, pitch = 0
     if (tick?.(dt)) busy = true;
     const dpr = Math.min(devicePixelRatio || 1, 2.5), w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    draw(tools);
+    picture(w, h);
     if (busy) wake(); else last = 0;
   }
   const wake = () => { frame ||= requestAnimationFrame(paint); };
@@ -215,7 +228,7 @@ export function createStage({ draw, tick, onTap, model, skin, yaw = 0, pitch = 0
     if (calm.matches || now) { view.yaw = view.goal; view.pitch = view.home; }
     wake();
   }
-  return { canvas, view, wake, turn, rotation, camera, EYE };
+  return { canvas, view, wake, turn, snapshot, rotation, camera, EYE };
 }
 
 // ---------- simple meshes: turned parts along the x axis, boxes with round edges ----------

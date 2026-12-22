@@ -79,6 +79,16 @@ export async function createBody({ onPick }) {
     /** levels: { Brust: 0…1, … } */
     setLevels(l) { levels = l; repaint(); },
     select(g, { turn: move = true } = {}) { selected = g; repaint(); if (g && move) turn(VIEW[g] ?? 0); },
+    /** Turns to where a muscle group is seen best. */
+    face(g) { turn(VIEW[g] ?? 0); },
+    /** Picture (2D canvas) from an angle with its own levels; the live figure stays as it is. */
+    still(w, h, yaw, l) {
+      const keep = view.yaw, colors = shown.slice();
+      view.yaw = yaw; shown.set(groupColors(model, l));
+      const out = stage.snapshot(w, h);
+      view.yaw = keep; shown.set(colors);
+      return out;
+    },
     turn, wake, pick,
   };
 }

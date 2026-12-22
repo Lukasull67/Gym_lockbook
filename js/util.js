@@ -97,8 +97,12 @@ const P = {
   table: 'M4 5h16v14H4zM4 10h16M4 15h16M10 5v14',
   bolt: 'M13 3 5 13h6l-1 8 8-10h-6z',
   refresh: 'M20 11a8 8 0 0 0-14.9-3.5L3 10M3 4v6h6M4 13a8 8 0 0 0 14.9 3.5L21 14M21 20v-6h-6',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1-1',
+  leaf: 'M5 19c0-9 5-14 15-14 0 10-5 14.5-11 14.5-1.5 0-3-.5-4-1.5M5 21c1-5 4-8.5 8.5-10.5',
+  share: 'M12 15V3.5M8 7l4-4 4 4M7 11H5v10h14V11h-2',
   repeat: 'M4 12a8 8 0 0 1 13.7-5.6L20 9M20 4v5h-5M20 12a8 8 0 0 1-13.7 5.6L4 15M4 20v-5h5',
 };
 
+export const iconPath = (name) => P[name] || '';
 export const icon = (name, size = 22, extra = '') =>
   `<svg class="ic ${extra}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name === 'more' ? 3 : 2}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[name] || ''}"/></svg>`;

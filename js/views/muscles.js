@@ -3,9 +3,15 @@
 import * as A from '../analytics.js';
 import { esc, icon, fmt, relDay } from '../util.js';
 import { ACT, afterRender, ui } from '../core.js';
+import { sheet } from '../ui.js';
 
 const FULL = 10;             // sets per week at which a muscle lights up fully
 let body = null, loading = null, failed = false;
+
+/** The muscle figure, built once and shared by the tab and the review of a workout. */
+export const bodyFigure = () => (loading ||= import('../body3d.js')
+  .then((m) => m.createBody({ onPick: (g) => { if (document.getElementById('muscle-info') && !sheet()) choose(g, { turn: false }); } }))
+  .catch((err) => { loading = null; throw err; }));
 
 const setsText = (n) => `${fmt(n, 1)} ${n === 1 ? 'Satz' : 'Sätze'}`;
 
@@ -73,11 +79,10 @@ afterRender(async () => {
   if (!document.getElementById('stage') || failed) return;
   if (!body) {
     try {
-      loading ||= import('../body3d.js').then((m) => m.createBody({ onPick: (g) => choose(g, { turn: false }) }));
-      body = await loading;
+      body = await bodyFigure();
     } catch (err) {
       console.warn('3D', err);
-      loading = null; failed = !/geladen|fetch|import|load/i.test(err.message);   // offline: try again next time
+      failed = !/geladen|fetch|import|load/i.test(err.message);   // offline: try again next time
       const note = document.getElementById('stage-note');
       if (failed) { document.getElementById('stage')?.classList.add('off'); document.querySelector('.stage-turn')?.classList.add('hidden'); }
       if (note) note.textContent = 'Die 3D-Figur kann gerade nicht angezeigt werden. Alle Werte stehen in der Liste.';

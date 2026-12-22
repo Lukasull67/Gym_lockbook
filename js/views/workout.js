@@ -1,14 +1,17 @@
 // Home screen and the live workout logger.
 
-import { S, setMeta, exById, isBodyweight, activeSplit, splitById, saveWorkout, workoutById, setsOfWorkout, planById, deletePlan } from '../store.js';
-import { baseline, adjustNext } from '../recommend.js';
+import { S, setMeta, exById, isBodyweight, activeSplit, splitById, saveWorkout, workoutById, setsOfWorkout, planById, deletePlan, saveSplit } from '../store.js';
+import { baseline, adjustNext, lighten, model } from '../recommend.js';
+import { warmupFor, warmupText, scaleWarmup, groupAt, inSuperset, link, leave, turnOf } from '../training.js';
+import { isLight, lightSets, deload, isSnoozed } from '../deload.js';
+import { recapSheet } from './recap.js';
 import { cloud } from '../cloud.js';
 import { plannedSection, openPlanForDay } from './plan.js';
 import { hasDemo, plateLine, platesSheet, celebrate } from './demo.js';
 import * as A from '../analytics.js';
-import { esc, icon, uid, num, fmt, fmtKg, fmtInt, relDay, fmtDateLong, fmtClock, fmtDuration, fmtDate, dayKey } from '../util.js';
+import { esc, icon, uid, num, fmt, fmtKg, relDay, fmtDateLong, fmtClock, fmtDuration, fmtDate, dayKey } from '../util.js';
 import { openSheet, closeSheet, confirmSheet, toast, sheet, updateSheet } from '../ui.js';
-import { ACT, INPUT, route, render, go, afterRender, barFor, setLabel, exMeta, pickExercise } from '../core.js';
+import { ACT, INPUT, route, render, go, afterRender, barFor, setLabel, exMeta, pickExercise, supersetRows } from '../core.js';
 
 const draft = () => S.meta.activeWorkout;
 let saveTimer;
@@ -30,15 +33,16 @@ const planBase = (p) => {
  * New exercise block for the running workout. Every working set gets a
  * `base` target: from the plan if there is one, otherwise from the recommender.
  */
-export function draftExercise(exerciseId, targetSets = 3, planSets = null) {
-  const wid = draft()?.id;
+export function draftExercise(exerciseId, targetSets = 3, planSets = null, { ss = null, planNote = 'Ziele aus deinem Plan' } = {}) {
+  const wid = draft()?.id, light = !!draft()?.deload, ex = exById(exerciseId);
   const noRec = draft()?.mode === 'backfill';
-  const last = A.lastSession(exerciseId, wid);
-  const sets = planSets
+  const last = A.lastFullSession(exerciseId, wid);
+  let sets = planSets
     ? planSets.map((p) => blankSet(p.type || 'normal'))
     : last ? last.sets.map((s) => blankSet(s.type)) : Array.from({ length: targetSets }, () => blankSet());
+  if (light && !planSets) sets = lightSets(sets);
   const working = sets.filter((s) => s.type !== 'warmup').length;
-  const bl = noRec ? null : baseline(exerciseId, { count: working, excludeWorkoutId: wid });
+  const bl = noRec ? null : baseline(exerciseId, { count: working, excludeWorkoutId: wid, light });
   let k = 0;
   sets.forEach((s, i) => {
     const fromPlan = planSets ? planBase(planSets[i]) : null;
@@ -46,13 +50,21 @@ export function draftExercise(exerciseId, targetSets = 3, planSets = null) {
     s.base = fromPlan || bl?.targets[k] || null;
     k++;
   });
-  const note = planSets ? 'Ziele aus deinem Plan' : bl?.reason || null;
-  return { key: uid(), exerciseId, sets, note, live: null };
+  // warm-up sets from last time follow today's working weight
+  const warm = sets.filter((s) => s.type === 'warmup');
+  if (!planSets && !noRec && warm.length) {
+    const first = (list) => list.find((s) => s.type !== 'warmup');
+    const scaled = scaleWarmup(ex, last.sets.filter((s) => s.type === 'warmup'), first(last.sets)?.weight, first(sets)?.base?.w);
+    warm.forEach((s, i) => { s.base = scaled[i] || null; });
+  }
+  const note = planSets ? planNote : bl?.reason || null;
+  return { key: uid(), exerciseId, sets, note, live: null, ss };
 }
 
 /** Re-run the in-workout adjustment from the latest finished working set. */
 function recompute(de) {
   de.sets.forEach((s) => { delete s.rec; });
+  if (draft().deload) { de.live = null; return; }              // a light week stays light, however easy it feels
   let li = -1;
   de.sets.forEach((s, i) => { if (s.done && s.type !== 'warmup' && s.base) li = i; });
   const remaining = (from) => de.sets.slice(from).some((s) => !s.done && s.type !== 'warmup');
@@ -128,7 +140,7 @@ function heroHtml() {
   return `<div class="hero">
     <div class="hero-top"><div><h2>${esc(next.name)}</h2>
       <div class="muted">${(due ? plan.exercises : next.items).length} Übungen${last ? ` · zuletzt ${relDay(last)}` : ''}</div></div>
-      ${icon('dumbbell', 34, 'accent')}</div>
+      ${isLight() ? `<span class="badge">${icon('leaf', 14)} Leichte Woche</span>` : icon('dumbbell', 34, 'accent')}</div>
     ${heroList(next, due ? plan : null)}
     <div class="hero-actions">
       ${due
@@ -177,6 +189,20 @@ function backupNotice() {
     ${icon('chevR', 18, 'chev')}</button>`;
 }
 
+/** Suggests a light week when several exercises have stalled. */
+function deloadNotice() {
+  if (deload() && isLight() || isSnoozed() || draft()) return '';
+  const recent = new Set(S.workouts.filter((w) => Date.now() - new Date(w.date) < 21 * 86400000).map((w) => w.id));
+  const ids = new Set(S.sets.filter((s) => recent.has(s.workoutId)).map((s) => s.exerciseId));
+  const stalled = [...ids].filter((id) => !isBodyweight(exById(id)) && model(id)?.plateau).length;
+  if (stalled < 2) return '';
+  return `<button class="card link row mb16" data-act="deload-open" data-from="home">
+    <span class="icon-btn filled">${icon('leaf', 20, 'accent')}</span>
+    <div class="grow"><div style="font-weight:600">Zeit für eine leichte Woche?</div>
+      <div class="small muted">${stalled} Übungen stehen seit 4 Einheiten still.</div></div>
+    ${icon('chevR', 18, 'chev')}</button>`;
+}
+
 function viewHome() {
   const wk = A.weekSummary();
   const pr = A.prTimeline()[0];
@@ -184,6 +210,7 @@ function viewHome() {
   return `
     <header class="page-head"><div><p class="eyebrow">${fmtDateLong(new Date())}</p><h1>${headline()}</h1></div></header>
     ${backupNotice()}
+    ${deloadNotice()}
     ${heroHtml()}
     <div class="grid2 mt12">
       <a class="stat" href="#/history"><div class="stat-label">Diese Woche</div>
@@ -222,16 +249,17 @@ function viewStart() {
     <p class="small faint center mt16">Du kannst jeden Tag beliebig oft trainieren – der Split schlägt nur die Reihenfolge vor.</p>`;
 }
 
+const dayExercises = (day) => (day?.items || []).filter((i) => exById(i.exerciseId)).map((i) => draftExercise(i.exerciseId, i.targetSets, null, { ss: i.ss }));
 ACT.start = async (d) => {
   if (draft()) { toast('Es läuft bereits ein Training'); go('#/workout'); return; }
   const split = d.split ? splitById(d.split) : null;
   const day = split?.days.find((x) => x.id === d.day);
   const w = {
     id: uid(), mode: 'new', startedAt: new Date().toISOString(),
-    splitId: split?.id || null, dayId: day?.id || null, dayName: day?.name || 'Freies Training', note: '', exercises: [],
+    splitId: split?.id || null, dayId: day?.id || null, dayName: day?.name || 'Freies Training', note: '', exercises: [], deload: isLight(),
   };
   S.meta.activeWorkout = w;
-  w.exercises = (day?.items || []).filter((i) => exById(i.exerciseId)).map((i) => draftExercise(i.exerciseId, i.targetSets));
+  w.exercises = dayExercises(day);
   await saveDraft(true);
   go('#/workout');
 };
@@ -240,7 +268,7 @@ ACT.start = async (d) => {
 function placeholders(de, i) {
   const t = de.sets[i].rec || de.sets[i].base;
   if (t) return { w: t.w, r: t.r };
-  const last = A.lastSession(de.exerciseId, draft().id);
+  const last = A.lastFullSession(de.exerciseId, draft().id);
   const ls = last?.sets || [];
   const lp = ls[i], lpPrev = ls[i - 1];
   let typedPrev = null;
@@ -273,16 +301,47 @@ const refreshPlateLine = (de) => {
 };
 ACT.plates = (d) => { const de = findDE(d.ex); platesSheet(exById(de.exerciseId), nextWeight(de), () => refreshPlateLine(de)); };
 
+// ---------- warm-up ----------
+/** Weight of the first working set, typed or suggested. */
+function workingWeight(de) {
+  const i = de.sets.findIndex((s) => s.type !== 'warmup');
+  return i < 0 ? null : num(de.sets[i].weight) ?? placeholders(de, i).w;
+}
+const canWarmup = (de) => draft().mode === 'new' && !de.sets.some((s) => s.done || s.type === 'warmup');
+/** Offered on the first exercise for a muscle; the menu has it for all others. */
+function warmupButton(de, ex, idx) {
+  const first = !draft().exercises.slice(0, idx).some((o) => exById(o.exerciseId)?.muscles[0] === ex.muscles[0]);
+  const text = first && canWarmup(de) && warmupText(warmupFor(ex, workingWeight(de)));
+  return text ? `<button class="plate-line warm-line" data-act="warmup-add" data-ex="${de.key}">${icon('flame', 18)}<span>Aufwärmen: ${text}</span>${icon('plus', 16, 'faint')}</button>` : '';
+}
+ACT['warmup-add'] = async (d) => {
+  const de = findDE(d.ex), ex = exById(de.exerciseId), sets = warmupFor(ex, workingWeight(de));
+  closeSheet();
+  if (!sets.length) { toast('Trag zuerst dein Arbeitsgewicht ein'); return; }
+  de.sets.unshift(...sets.map((base) => ({ ...blankSet('warmup'), base, auto: true })));
+  await saveDraft(true); render();
+};
+/** Calculated warm-up sets follow a newly typed working weight. */
+function followWarmup(de) {
+  const auto = de.sets.filter((s) => s.auto && !s.done);
+  if (!auto.length) return;
+  const fresh = warmupFor(exById(de.exerciseId), workingWeight(de));
+  auto.forEach((s, i) => { if (fresh[i]) s.base = fresh[i]; });
+}
+
 function exCardHtml(de, idx, total) {
   const ex = exById(de.exerciseId);
   if (!ex) return '';
   const bw = isBodyweight(ex);
   const last = A.lastSession(de.exerciseId, draft().id);
   const lastTxt = last
-    ? `<span>${relDay(last.date)}:</span> <b>${last.sets.filter(A.isWorking).map((s) => setLabel(s, ex)).join(' · ')}</b>`
+    ? `<span>${relDay(last.date)}${last.workout.deload ? ' (leicht)' : ''}:</span> <b>${last.sets.filter(A.isWorking).map((s) => setLabel(s, ex)).join(' · ')}</b>`
     : 'Erstes Mal – setz die Messlatte.';
   const complete = de.sets.length > 0 && de.sets.every((s) => s.done);
-  return `<section class="ex-card ${complete ? 'complete' : ''}" data-card="${de.key}">
+  const list = draft().exercises, [a, b] = groupAt(list, idx), ss = b > a;
+  const now = ss && draft().mode === 'new' && turnOf(list, idx) === de ? de.sets.findIndex((s) => !s.done) : -1;
+  return `<section class="ex-card ${complete ? 'complete' : ''} ${ss ? `ss ${idx > a ? 'ss-join' : ''} ${idx < b ? 'ss-more' : ''}` : ''}" data-card="${de.key}">
+    ${ss ? `<div class="ss-label">${icon('link', 16)}<span>Supersatz ${idx - a + 1} von ${b - a + 1}</span>${now >= 0 ? '<span class="badge">Jetzt dran</span>' : ''}</div>` : ''}
     <div class="ex-head">
       <div class="grow"><div class="ex-name">${esc(ex.name)}</div><div class="ex-meta">${idx + 1} / ${total} · ${esc(exMeta(ex))}</div></div>
       ${hasDemo(ex) ? `<button class="icon-btn accent" data-act="demo" data-id="${ex.id}" aria-label="Ausführung von ${esc(ex.name)} ansehen">${icon('figure', 22)}</button>` : ''}
@@ -290,11 +349,12 @@ function exCardHtml(de, idx, total) {
     </div>
     <div class="last">${lastTxt}</div>
     ${de.live || de.note ? `<div class="rec ${de.live ? 'live' : ''}">${icon('bolt', 16)}<div class="grow"><b>${de.live ? 'Anpassung' : 'Empfehlung'}</b> ${esc(de.live || de.note)}</div></div>` : ''}
+    ${warmupButton(de, ex, idx)}
     ${plateButton(de, ex)}
     <div class="set-grid head"><span>Satz</span><span>${bw ? '+kg' : 'kg'}</span><span>Wdh.</span><span></span></div>
     ${de.sets.map((s, i) => {
       const ph = placeholders(de, i);
-      return `<div class="set-row ${s.done ? 'done' : ''}"><div class="set-grid">
+      return `<div class="set-row ${s.done ? 'done' : ''} ${i === now ? 'now' : ''}"><div class="set-grid">
         <button class="set-tag ${s.type}" data-act="set-type" data-ex="${de.key}" data-set="${s.key}" aria-label="Satztyp">${tagLabel(de, i)}</button>
         <input class="set-in ${s.rec && !s.done ? 'adj' : ''}" inputmode="decimal" enterkeyhint="next" data-input="set-w" data-ex="${de.key}" data-set="${s.key}" data-i="${i}"
           value="${esc(s.weight)}" placeholder="${ph.w != null ? kgStr(ph.w) : bw ? '0' : '–'}" aria-label="Gewicht">
@@ -361,11 +421,12 @@ const findSet = (d) => { const de = findDE(d.ex); return [de, de?.sets.find((s) 
 INPUT['set-w'] = (v, d, el) => {
   const [de, s] = findSet(d); if (!s) return;
   s.weight = v; saveDraft();
-  // refresh weight placeholders of the following sets in this card
+  followWarmup(de);
+  // refresh weight placeholders of the other sets in this card
   const card = el.closest('.ex-card');
   card.querySelectorAll('[data-input="set-w"]').forEach((inp) => {
     const i = +inp.dataset.i;
-    if (i > +d.i) { const ph = placeholders(de, i); if (ph.w != null) inp.placeholder = kgStr(ph.w); }
+    if (i !== +d.i) { const ph = placeholders(de, i); if (ph.w != null) inp.placeholder = kgStr(ph.w); }
   });
   refreshPlateLine(de);
 };
@@ -400,6 +461,11 @@ ACT['set-done'] = async (d, el) => {
   recompute(de);
   await saveDraft(true);
   render();
+  // in a superset the next set is in another card: bring it into view, but keep this one visible if it fits
+  if (inSuperset(draft().exercises, draft().exercises.indexOf(de))) {
+    document.querySelector(`[data-card="${turnOf(draft().exercises, draft().exercises.indexOf(de))?.key}"] .set-row.now`)
+      ?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
 };
 
 ACT['set-type'] = async (d) => {
@@ -426,15 +492,35 @@ ACT['ex-add'] = () => pickExercise('Übung hinzufügen', async (id) => {
 });
 
 ACT['ex-menu'] = (d) => {
-  const de = findDE(d.ex); const ex = exById(de.exerciseId);
+  const de = findDE(d.ex); const ex = exById(de.exerciseId), list = draft().exercises;
+  const warm = canWarmup(de) ? warmupText(warmupFor(ex, workingWeight(de))) : '';
   openSheet(`<h2>${esc(ex.name)}</h2><p class="sub">${esc(exMeta(ex))}</p>
     <div class="list">
+      ${warm ? `<button class="li" data-act="warmup-add" data-ex="${de.key}">${icon('flame', 20, 'faint')}<div class="grow"><div class="li-title">Aufwärmsätze hinzufügen</div><div class="li-sub">${warm}</div></div></button>` : ''}
+      ${supersetRows(list, list.indexOf(de), 'ex-link')}
       <button class="li" data-act="ex-move" data-ex="${de.key}" data-dir="-1">${icon('up', 20, 'faint')}<div class="grow li-title">Nach oben</div></button>
       <button class="li" data-act="ex-move" data-ex="${de.key}" data-dir="1">${icon('down', 20, 'faint')}<div class="grow li-title">Nach unten</div></button>
       <button class="li" data-act="ex-swap" data-ex="${de.key}">${icon('swap', 20, 'faint')}<div class="grow li-title">Übung tauschen</div></button>
       <a class="li" href="#/progress/${ex.id}">${icon('chart', 20, 'faint')}<div class="grow li-title">Fortschritt ansehen</div></a>
       <button class="li" data-act="ex-remove" data-ex="${de.key}">${icon('trash', 20, 'danger')}<div class="grow li-title danger">Aus Training entfernen</div></button>
     </div>`);
+};
+ACT['ex-link'] = async (d) => {
+  const list = draft().exercises, i = list.findIndex((e) => e.key === d.ex), dir = +d.dir, from = dir < 0 ? i - 1 : i;
+  // the split day learns it too, so the superset is there next time
+  const day = draft().mode === 'new' && splitById(draft().splitId)?.days.find((x) => x.id === draft().dayId);
+  const k = day ? day.items.findIndex((x) => x.exerciseId === list[from].exerciseId) : -1;
+  let kept = false;
+  if (dir) {
+    link(list, from);
+    if (k >= 0 && day.items[k + 1]?.exerciseId === list[from + 1].exerciseId) { link(day.items, k); kept = true; }
+  } else {
+    leave(list, i);
+    if (k >= 0 && inSuperset(day.items, k)) { leave(day.items, k); kept = true; }
+  }
+  if (kept) await saveSplit(splitById(draft().splitId));
+  closeSheet(); await saveDraft(true); render();
+  toast(`${dir ? 'Supersatz verbunden' : 'Supersatz gelöst'}${kept ? ', auch im Split' : ''}`);
 };
 ACT['ex-move'] = async (d) => {
   const list = draft().exercises; const i = list.findIndex((e) => e.key === d.ex); const j = i + +d.dir;
@@ -494,27 +580,18 @@ ACT['wo-finish'] = async () => {
   const workout = {
     id: w.id, date: w.startedAt, splitId: w.splitId, dayId: w.dayId, dayName: w.dayName,
     durationMin: w.mode !== 'new' || w.durationConfirmed ? (num(w.durationMin) || 60) : Math.max(1, liveMin),
-    note: w.note.trim(),
+    note: w.note.trim(), ...(w.deload ? { deload: true } : {}),
   };
   const sets = rows.map(({ de, s, reps }, order) => ({
     id: uid(), workoutId: w.id, exerciseId: de.exerciseId, order,
     weight: num(s.weight), reps, type: s.type, rir: s.rir ?? null,
+    ...(inSuperset(w.exercises, w.exercises.indexOf(de)) ? { ss: de.ss } : {}),
   }));
   await saveWorkout(workout, sets);
   if (w.planId && planById(w.planId)) await deletePlan(w.planId);
   await setMeta('activeWorkout', null);
-  const prs = w.exercises.reduce((a, e) => a + e.sets.filter((s) => s.pr).length, 0);
-  const volume = sets.filter(A.isWorking).reduce((a, s) => a + (s.weight || 0) * s.reps, 0);
   if (w.mode !== 'new') { go(`#/history/${w.id}`, () => toast(w.mode === 'edit' ? 'Training aktualisiert' : 'Training nachgetragen')); return; }
-  go('#/home', () => openSheet(`<div class="center"><div class="badge" style="margin:var(--sp-2) auto var(--sp-3)">${icon('check', 14)} Gespeichert</div>
-      <h2>Starkes Training</h2><p class="sub">${esc(w.dayName)} · ${fmtDateLong(w.startedAt)}</p></div>
-    <div class="grid2">
-      <div class="stat"><div class="stat-label">Dauer</div><div class="stat-value">${fmtInt(workout.durationMin)}<small>min</small></div></div>
-      <div class="stat"><div class="stat-label">Sätze</div><div class="stat-value">${sets.length}</div></div>
-      <div class="stat"><div class="stat-label">Volumen</div><div class="stat-value">${fmtInt(volume)}<small>kg</small></div></div>
-      <div class="stat"><div class="stat-label">Rekorde</div><div class="stat-value ${prs ? 'gold' : ''}">${prs}</div></div>
-    </div>
-    <button class="btn primary block mt16" data-act="sheet-close">Fertig</button>`));
+  go('#/home', () => recapSheet(workout, true));
 };
 
 /** Start the workout described by a plan; the plan is removed once the workout is saved. */
@@ -524,10 +601,18 @@ export async function startPlan(planId) {
   if (!p) return;
   const w = {
     id: uid(), mode: 'new', startedAt: new Date().toISOString(), planId: p.id,
-    splitId: p.splitId || null, dayId: p.dayId || null, dayName: p.name, note: p.note || '', exercises: [],
+    splitId: p.splitId || null, dayId: p.dayId || null, dayName: p.name, note: p.note || '', exercises: [], deload: isLight(),
   };
   S.meta.activeWorkout = w;
-  w.exercises = p.exercises.filter((e) => exById(e.exerciseId)).map((e) => draftExercise(e.exerciseId, e.sets.length, e.sets));
+  w.exercises = p.exercises.filter((e) => exById(e.exerciseId)).map((e) => {
+    if (p.light && !w.deload) return draftExercise(e.exerciseId, e.sets.length, null, { ss: e.ss });   // planned light, but the week is over
+    if (!w.deload || p.light) return draftExercise(e.exerciseId, e.sets.length, e.sets, { ss: e.ss });
+    const sets = lightSets(e.sets).map((s) => {
+      const b = s.type !== 'warmup' && planBase(s), t = b && lighten(exById(e.exerciseId), b);
+      return t ? { ...s, weight: kgStr(t.w), reps: String(t.r) } : s;
+    });
+    return draftExercise(e.exerciseId, sets.length, sets, { ss: e.ss, planNote: 'Dein Plan, für die leichte Woche verringert' });
+  });
   await saveDraft(true);
   go('#/workout');
 }
@@ -581,10 +666,10 @@ ACT['bf-go'] = async () => {
   const day = split?.days.find((x) => x.id === c.dayId);
   const w = {
     id: uid(), mode: 'backfill', startedAt: when.toISOString(), durationMin: c.dur || '60',
-    splitId: day ? split.id : null, dayId: day?.id || null, dayName: day?.name || 'Freies Training', note: '', exercises: [],
+    splitId: day ? split.id : null, dayId: day?.id || null, dayName: day?.name || 'Freies Training', note: '', exercises: [], deload: isLight(when),
   };
   S.meta.activeWorkout = w;
-  w.exercises = (day?.items || []).filter((i) => exById(i.exerciseId)).map((i) => draftExercise(i.exerciseId, i.targetSets));
+  w.exercises = dayExercises(day);
   closeSheet();
   await saveDraft(true);
   go('#/workout');
@@ -598,12 +683,12 @@ export async function editWorkout(id) {
   const exercises = [];
   for (const s of sets) {
     let de = exercises[exercises.length - 1];
-    if (!de || de.exerciseId !== s.exerciseId) { de = { key: uid(), exerciseId: s.exerciseId, sets: [] }; exercises.push(de); }
+    if (!de || de.exerciseId !== s.exerciseId) { de = { key: uid(), exerciseId: s.exerciseId, sets: [], ss: s.ss || null }; exercises.push(de); }
     de.sets.push({ key: uid(), weight: kgStr(s.weight), reps: String(s.reps), type: s.type, done: true, pr: null, rir: s.rir ?? null });
   }
   S.meta.activeWorkout = {
     id: w.id, mode: 'edit', startedAt: w.date, durationMin: w.durationMin, splitId: w.splitId, dayId: w.dayId,
-    dayName: w.dayName, note: w.note || '', exercises,
+    dayName: w.dayName, note: w.note || '', deload: !!w.deload, exercises,
   };
   await saveDraft(true);
   go('#/workout');

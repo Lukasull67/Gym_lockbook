@@ -5,9 +5,11 @@
 import { S, exById, isBodyweight, activeSplit, planById, savePlan, deletePlan, setsOfWorkout } from '../store.js';
 import * as A from '../analytics.js';
 import { baseline } from '../recommend.js';
+import { warmupFor, warmupText, scaleWarmup, groupAt, link, leave } from '../training.js';
+import { isLight, lightSets } from '../deload.js';
 import { esc, icon, uid, num, dayKey, daysBetween, fmtDate } from '../util.js';
 import { openSheet, updateSheet, closeSheet, confirmSheet, toast, sheet } from '../ui.js';
-import { ACT, INPUT, CHANGE, route, render, go, exMeta, pickExercise, setLabel } from '../core.js';
+import { ACT, INPUT, CHANGE, route, render, go, exMeta, pickExercise, setLabel, supersetRows } from '../core.js';
 import { startPlan } from './workout.js';
 
 const kgStr = (n) => (n == null ? '' : String(n).replace('.', ','));
@@ -23,24 +25,27 @@ export function planDayLabel(key) {
 }
 
 // ---------- building plan exercises ----------
-function planExercise(exerciseId, fallbackCount = 3, types = null) {
-  const last = A.lastSession(exerciseId);
-  const t = types || (last ? last.sets.map((s) => s.type) : Array.from({ length: fallbackCount }, () => 'normal'));
+/** light: targets for a light week; halve: also cut the working sets. */
+function planExercise(exerciseId, fallbackCount = 3, types = null, { light = false, halve = light, ss = null } = {}) {
+  const last = A.lastFullSession(exerciseId), ex = exById(exerciseId);
+  let t = types || (last ? last.sets.map((s) => s.type) : Array.from({ length: fallbackCount }, () => 'normal'));
+  if (halve) t = lightSets(t.map((type) => ({ type }))).map((s) => s.type);
   const working = t.filter((x) => x !== 'warmup').length;
-  const bl = baseline(exerciseId, { count: working });
-  let k = 0;
+  const bl = baseline(exerciseId, { count: working, light });
+  const warm = last ? scaleWarmup(ex, last.sets.filter((s) => s.type === 'warmup'), last.sets.find(A.isWorking)?.weight, bl?.targets[0]?.w) : [];
+  let k = 0, n = 0;
   const sets = t.map((type) => {
     const s = { key: uid(), type, weight: '', reps: '' };
     if (type === 'warmup') {
-      const lw = last?.sets.find((x) => x.type === 'warmup');
-      if (lw) { s.weight = kgStr(lw.weight); s.reps = String(lw.reps); }
+      const lw = warm[n++];
+      if (lw) { s.weight = kgStr(lw.w); s.reps = String(lw.r); }
       return s;
     }
     const tg = bl?.targets[k++];
     if (tg) { s.weight = kgStr(tg.w); s.reps = String(tg.r); }
     return s;
   });
-  return { key: uid(), exerciseId, sets };
+  return { key: uid(), exerciseId, sets, ss };
 }
 
 /** Day of the active split that should come after everything already planned. */
@@ -132,23 +137,23 @@ ACT['plan-day'] = async (d) => {
 
 async function createPlan(src, id, date) {
   const split = activeSplit();
-  const d = { src, id };
+  const d = { src, id }, light = isLight(parseDay(date));
   let name = 'Training', splitId = null, dayId = null, exercises = [];
   if (d.src === 'day') {
     const day = split.days.find((x) => x.id === d.id);
     name = day.name; splitId = split.id; dayId = day.id;
-    exercises = day.items.filter((i) => exById(i.exerciseId)).map((i) => planExercise(i.exerciseId, i.targetSets));
+    exercises = day.items.filter((i) => exById(i.exerciseId)).map((i) => planExercise(i.exerciseId, i.targetSets, null, { light, ss: i.ss }));
   } else if (d.src === 'workout') {
     const w = S.workouts.find((x) => x.id === d.id);
     name = w.dayName || 'Training'; splitId = w.splitId; dayId = w.dayId;
     const blocks = [];
     setsOfWorkout(w.id).forEach((s) => {
       const b = blocks[blocks.length - 1];
-      if (b && b.exerciseId === s.exerciseId) b.types.push(s.type); else blocks.push({ exerciseId: s.exerciseId, types: [s.type] });
+      if (b && b.exerciseId === s.exerciseId) b.types.push(s.type); else blocks.push({ exerciseId: s.exerciseId, types: [s.type], ss: s.ss });
     });
-    exercises = blocks.filter((b) => exById(b.exerciseId)).map((b) => planExercise(b.exerciseId, b.types.length, b.types));
+    exercises = blocks.filter((b) => exById(b.exerciseId)).map((b) => planExercise(b.exerciseId, b.types.length, b.types, { light: light, halve: light && !w.deload, ss: b.ss }));
   }
-  const plan = { id: uid(), date, name, splitId, dayId, note: '', exercises, createdAt: new Date().toISOString() };
+  const plan = { id: uid(), date, name, splitId, dayId, note: '', light, exercises, createdAt: new Date().toISOString() };
   await savePlan(plan);
   go(`#/plan/${plan.id}`);
 }
@@ -159,9 +164,11 @@ function planExCard(p, pe, idx) {
   if (!ex) return '';
   const bw = isBodyweight(ex);
   const last = A.lastSession(ex.id);
-  const bl = baseline(ex.id, { count: pe.sets.filter((s) => s.type !== 'warmup').length });
+  const bl = baseline(ex.id, { count: pe.sets.filter((s) => s.type !== 'warmup').length, light: !!p.light });
   let n = 0;
-  return `<section class="ex-card">
+  const [a, b] = groupAt(p.exercises, idx);
+  return `<section class="ex-card ${b > a ? `ss ${idx > a ? 'ss-join' : ''} ${idx < b ? 'ss-more' : ''}` : ''}">
+    ${b > a ? `<div class="ss-label">${icon('link', 16)}<span>Supersatz ${idx - a + 1} von ${b - a + 1}</span></div>` : ''}
     <div class="ex-head">
       <div class="grow"><div class="ex-name">${esc(ex.name)}</div><div class="ex-meta">${idx + 1} / ${p.exercises.length} · ${esc(exMeta(ex))}</div></div>
       <button class="icon-btn" data-act="plan-ex-menu" data-ex="${pe.key}" aria-label="Optionen">${icon('more', 22)}</button>
@@ -189,7 +196,7 @@ function viewPlan(id) {
   if (!p) return `<a class="back" href="#/home">${icon('chevL', 20)} Heute</a><div class="empty">Plan nicht gefunden.</div>`;
   const sets = p.exercises.reduce((a, e) => a + e.sets.length, 0);
   return `<a class="back" href="#/home">${icon('chevL', 20)} Heute</a>
-    <header class="page-head"><div class="grow"><p class="eyebrow">Plan · ${esc(planDayLabel(p.date))}</p><h1>${esc(p.name)}</h1></div></header>
+    <header class="page-head"><div class="grow"><p class="eyebrow">Plan · ${esc(planDayLabel(p.date))}</p><h1>${esc(p.name)}</h1></div>${p.light ? `<span class="badge">${icon('leaf', 14)} Leichte Woche</span>` : ''}</header>
     <div class="grid2 mb16">
       <div class="field"><label>Name</label><input class="input" data-change="plan-name" data-id="${p.id}" value="${esc(p.name)}"></div>
       <div class="field"><label>Datum</label><input class="input" type="date" data-change="plan-date" data-id="${p.id}" value="${p.date}"></div>
@@ -254,13 +261,26 @@ ACT['plan-set-add'] = async (d) => {
   await savePlan(curPlan()); render();
 };
 ACT['plan-ex-add'] = (d) => pickExercise('Übung hinzufügen', async (exId) => {
-  const p = planById(d.id); p.exercises.push(planExercise(exId)); await savePlan(p); render();
+  const p = planById(d.id); p.exercises.push(planExercise(exId, 3, null, { light: !!p.light })); await savePlan(p); render();
   setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 50);
 });
+const planWarmup = (pe) => (pe.sets.some((s) => s.type === 'warmup') ? [] : warmupFor(exById(pe.exerciseId), num(pe.sets.find((s) => s.type !== 'warmup')?.weight)));
+ACT['plan-warmup'] = async (d) => {
+  const pe = findPE(d.ex);
+  pe.sets.unshift(...planWarmup(pe).map((s) => ({ key: uid(), type: 'warmup', weight: kgStr(s.w), reps: String(s.r) })));
+  closeSheet(); await savePlan(curPlan()); render();
+};
+ACT['plan-ex-link'] = async (d) => {
+  const list = curPlan().exercises, i = list.findIndex((e) => e.key === d.ex), dir = +d.dir;
+  if (dir) link(list, dir < 0 ? i - 1 : i); else leave(list, i);
+  closeSheet(); await savePlan(curPlan()); render();
+};
 ACT['plan-ex-menu'] = (d) => {
-  const pe = findPE(d.ex); const ex = exById(pe.exerciseId);
+  const pe = findPE(d.ex); const ex = exById(pe.exerciseId), list = curPlan().exercises, warm = planWarmup(pe);
   openSheet(`<h2>${esc(ex.name)}</h2><p class="sub">${esc(exMeta(ex))}</p>
     <div class="list">
+      ${warm.length ? `<button class="li" data-act="plan-warmup" data-ex="${pe.key}">${icon('flame', 20, 'faint')}<div class="grow"><div class="li-title">Aufwärmsätze hinzufügen</div><div class="li-sub">${warmupText(warm)}</div></div></button>` : ''}
+      ${supersetRows(list, list.indexOf(pe), 'plan-ex-link')}
       <button class="li" data-act="plan-ex-move" data-ex="${pe.key}" data-dir="-1">${icon('up', 20, 'faint')}<div class="grow li-title">Nach oben</div></button>
       <button class="li" data-act="plan-ex-move" data-ex="${pe.key}" data-dir="1">${icon('down', 20, 'faint')}<div class="grow li-title">Nach unten</div></button>
       <button class="li" data-act="plan-ex-swap" data-ex="${pe.key}">${icon('swap', 20, 'faint')}<div class="grow li-title">Übung tauschen</div></button>
@@ -275,7 +295,7 @@ ACT['plan-ex-move'] = async (d) => {
 };
 ACT['plan-ex-swap'] = (d) => pickExercise('Übung tauschen', async (exId) => {
   const p = curPlan(); const i = p.exercises.findIndex((e) => e.key === d.ex);
-  p.exercises[i] = planExercise(exId, p.exercises[i].sets.length);
+  p.exercises[i] = planExercise(exId, p.exercises[i].sets.length, null, { light: !!p.light, ss: p.exercises[i].ss });
   await savePlan(p); render();
 });
 ACT['plan-ex-remove'] = async (d) => {
@@ -286,7 +306,9 @@ ACT['plan-refresh'] = async (d) => {
   const ok = await confirmSheet({ title: 'Ziele neu berechnen?', text: 'Alle Zielgewichte und -Wiederholungen werden aus deinen letzten Trainings neu vorgeschlagen. Deine Übungsauswahl bleibt.', ok: 'Neu berechnen' });
   if (!ok) return;
   const p = planById(d.id);
-  p.exercises = p.exercises.map((pe) => ({ ...planExercise(pe.exerciseId, pe.sets.length, pe.sets.map((s) => s.type)), key: pe.key }));
+  const light = isLight(parseDay(p.date)), halve = light && !p.light;
+  p.light = light;
+  p.exercises = p.exercises.map((pe) => ({ ...planExercise(pe.exerciseId, pe.sets.length, pe.sets.map((s) => s.type), { light, halve, ss: pe.ss }), key: pe.key }));
   await savePlan(p); toast('Ziele aktualisiert'); render();
 };
 ACT['plan-delete'] = async (d) => {
